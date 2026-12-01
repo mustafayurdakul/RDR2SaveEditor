@@ -1,0 +1,53 @@
+name: Release
+
+# Every push to main publishes a portable zip as a GitHub release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# Pushes are released one at a time, in order, so the newest build is always marked latest.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      # The full suite needs the game and local saves; these tests run anywhere.
+      - name: Test
+        run: dotnet test tests/Rdr2Save.Tests -c Release --filter FullyQualifiedName~LogicTests
+
+      # Self-contained, so the zip runs without installing .NET or the Windows App SDK.
+      - name: Publish
+        run: dotnet publish src/Rdr2Save.App -c Release --self-contained true -o out/RDR2SaveEditor
+
+      - name: Zip
+        run: Compress-Archive -Path out/RDR2SaveEditor -DestinationPath RDR2SaveEditor-build-${{ github.run_number }}.zip
+
+      - name: Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          # List the commits in this push; fall back to the last one when the previous head is unknown.
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$GITHUB_SHA"; else range="-1 $GITHUB_SHA"; fi
+          {
+            git log --format='- %s (%h)' $range
+            echo
+            echo 'Unzip anywhere and run `RDR2SaveEditor.exe`. Needs 64-bit Windows 10 or 11 and the game installed on the same PC. Nothing to install, and the editor stores nothing on the PC.'
+          } > notes.md
+          gh release create "$TAG" "RDR2SaveEditor-$TAG.zip" --target "$GITHUB_SHA" --title "Build ${{ github.run_number }}" --notes-file notes.md --latest

@@ -4,7 +4,9 @@ A Windows editor for Red Dead Redemption 2 Story Mode saves on PC. Edit the save
 
 ## Run the editor
 
-On 64-bit Windows with the .NET 8 SDK, run these PowerShell commands from the repository root.
+Download the latest zip from [Releases](https://github.com/mustafayurdakul/RDR2SaveEditor/releases/latest), unzip it anywhere, and run `RDR2SaveEditor.exe`. It needs 64-bit Windows 10 or 11 and nothing else to install. Every push to `main` publishes a new build.
+
+To build it yourself on 64-bit Windows with the .NET 8 SDK, run these PowerShell commands from the repository root.
 
 ```powershell
 dotnet build RDR2SaveEditor.sln -c Release
