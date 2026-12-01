@@ -19,6 +19,12 @@ internal static partial class MissionObjectives
     static MissionObjectives() => Lists = Checklists.ToDictionary(list => Hashing.Joaat(list.Code), list => list.Goals);
 
     /// <summary>
+    /// Whether the game grades this mission. Only these missions have gold objectives (a checklist record in every
+    /// save); the rest, such as Strangers and Freaks, are stored as bronze but have no medal to earn.
+    /// </summary>
+    internal static bool IsGraded(uint mission) => Lists.ContainsKey(mission);
+
+    /// <summary>
     /// The checklists the editor can change safely. A list that is malformed, appears twice, or holds an objective
     /// outside the mission's known list is left out: that mission keeps its checklist untouched and is edited by
     /// medal only.

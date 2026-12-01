@@ -19,6 +19,8 @@ Setting a mission to gold also fills its objective checklist. For an existing go
 
 To choose individual objectives, open a chapter and click **Edit objectives…** under the mission name. Tick or clear the objectives to preview the medal. Choose **Apply**, then **Save**. Completing at least half earns silver, and completing all earns gold.
 
+Only missions with gold objectives have a medal to change. Strangers and Freaks missions, some side missions, and Lost and Not Quite Found have no gold objectives in the game, so the editor shows them as completed without a medal.
+
 ## Screenshots
 
 | Save overview | Chapter medals |

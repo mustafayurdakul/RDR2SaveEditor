@@ -161,9 +161,10 @@ public sealed class MissionGroup : Observable
 
     string Noun => Order == 12 ? "request" : "mission";
     public string CountText => Rows.Count == 1 ? $"1 {Noun}" : $"{Rows.Count} {Noun}s";
-    public string GoldText => Rows.Count(r => r.Medal == Medal.Gold).ToString();
-    public string SilverText => Rows.Count(r => r.Medal == Medal.Silver).ToString();
-    public string BronzeText => Rows.Count(r => r.Medal == Medal.Bronze).ToString();
+    string Count(Medal medal) => Rows.Count(r => r.HasMedal && r.Medal == medal).ToString();
+    public string GoldText => Count(Medal.Gold);
+    public string SilverText => Count(Medal.Silver);
+    public string BronzeText => Count(Medal.Bronze);
     public string NoMedalText => Rows.Count(r => !r.HasMedal).ToString();
 
     public string Summary
@@ -179,7 +180,7 @@ public sealed class MissionGroup : Observable
 
     public string Note => Order switch
     {
-        10 => "Stranger missions. The game lists these outside the chapter lists.",
+        10 => "Stranger missions. The game lists these outside the chapter lists and gives them no gold objectives, so there is no medal to change.",
         11 => "Bounties are completed without a medal, so there is nothing to grade.",
         12 => "Things gang members asked you to bring to camp. The game logs each finished request like a mission, without a medal.",
         13 => "Entries the game keeps without a title. They do not appear in the game's menus and cannot be graded.",

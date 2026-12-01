@@ -4,7 +4,8 @@ namespace Rdr2Save.Core;
 
 /// <summary>
 /// Stored mission result. 3/4/5 confirmed against the in-game Progress menu (bronze/silver/gold).
-/// 2 = completed, no medal (bounties, camp item requests, Arcadia for Amateurs). The scripts write 0 only to undo the
+/// 2 = completed, no medal (bounties, camp item requests, Arcadia for Amateurs). Missions without gold objectives are
+/// stored as 3 but have no medal; see <see cref="MissionEntry.HasMedal"/>. The scripts write 0 only to undo the
 /// Special Edition job CABR01 when that edition is gone; 1 was never seen.
 /// </summary>
 public enum Medal { Value0 = 0, Value1 = 1, NoMedal = 2, Bronze = 3, Silver = 4, Gold = 5 }
@@ -19,8 +20,12 @@ public sealed record MissionEntry(int Index, int Offset, uint Hash, Medal Medal,
     public string Title => Info?.Title ?? $"Unknown mission ({Hash:X8})";
     public int GroupOrder => MissionCatalog.GroupOrder(Info);
     public string GroupName => MissionCatalog.GroupName(GroupOrder);
-    /// <summary>Only graded missions (bronze/silver/gold) can be changed; no-medal entries stay as they are.</summary>
-    public bool HasMedal => Medal is Medal.Bronze or Medal.Silver or Medal.Gold;
+    /// <summary>
+    /// A medal the game awards and the editor can change: bronze, silver or gold on a mission with gold objectives.
+    /// The game stores Strangers and Freaks, some side missions and Lost and Not Quite Found as bronze too, but in
+    /// every save it wrote they stay bronze (even in a 100% save), so they count as completed without a medal.
+    /// </summary>
+    public bool HasMedal => (Medal is Medal.Bronze or Medal.Silver or Medal.Gold) && MissionObjectives.IsGraded(Hash);
     public IReadOnlyList<MissionObjective> Objectives { get; internal init; } = [];
     public bool NeedsGoldObjectives => Objectives.Any(goal => !goal.Completed);
     public bool NeedsGold => HasMedal && (Medal != Medal.Gold || NeedsGoldObjectives);

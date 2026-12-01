@@ -145,10 +145,11 @@ public sealed partial class MainWindow
         var all = groups.SelectMany(g => g.Rows).ToList();
         var rows = all.Where(r => r.Entry.Info?.Kind != MissionKind.CampRequest).ToList();
         int requests = all.Count - rows.Count;
+        int Count(Medal medal) => rows.Count(r => r.HasMedal && r.Medal == medal);
         MissionTotals.Text = all.Count == 0
             ? "No completed missions."
-            : $"{rows.Count} completed · {rows.Count(r => r.Medal == Medal.Gold)} gold · {rows.Count(r => r.Medal == Medal.Silver)} silver · " +
-              $"{rows.Count(r => r.Medal == Medal.Bronze)} bronze · {rows.Count(r => !r.HasMedal)} without medal" +
+            : $"{rows.Count} completed · {Count(Medal.Gold)} gold · {Count(Medal.Silver)} silver · " +
+              $"{Count(Medal.Bronze)} bronze · {rows.Count(r => !r.HasMedal)} without medal" +
               (requests == 0 ? "" : requests == 1 ? " · 1 camp item request" : $" · {requests} camp item requests") +
               (goldRush is int g ? $" · Gold Rush achievement {g}/{Achievements.GoldRushGoal}" : "") +
               ". Pick a chapter to change medals; a new gold on a story or main side mission also advances Gold Rush, as in the game.";

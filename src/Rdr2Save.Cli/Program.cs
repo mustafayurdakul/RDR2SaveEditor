@@ -88,9 +88,9 @@ static int ShowInfo(string savePath)
     }
 
     var missions = Missions.Read(save);
-    int gold = missions.Count(m => m.Medal == Medal.Gold);
-    int silver = missions.Count(m => m.Medal == Medal.Silver);
-    int bronze = missions.Count(m => m.Medal == Medal.Bronze);
+    int gold = missions.Count(m => m.HasMedal && m.Medal == Medal.Gold);
+    int silver = missions.Count(m => m.HasMedal && m.Medal == Medal.Silver);
+    int bronze = missions.Count(m => m.HasMedal && m.Medal == Medal.Bronze);
     string goldRush = Achievements.Get(save, Achievements.GoldRush)?.ToString() ?? "-";
     Console.WriteLine($"missions {missions.Count} (gold {gold}, silver {silver}, bronze {bronze}, " +
                       $"no medal {missions.Count(m => !m.HasMedal)}), Gold Rush {goldRush}/{Achievements.GoldRushGoal}");

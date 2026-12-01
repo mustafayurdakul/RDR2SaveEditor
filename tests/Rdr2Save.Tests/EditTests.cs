@@ -389,6 +389,26 @@ public sealed class EditTests : IDisposable
         Assert.Empty(after.BadChecksums());
     }
 
+    [Fact]
+    public void MissionsWithoutGoldObjectives_HaveNoMedalToChange()
+    {
+        // In the 100% save every story mission with objectives is gold, yet these stay bronze: the game grades them never.
+        var save = SaveFile.Load(Path.Combine(Corpus.FullDir, "SRDR30015"), Corpus.Key);
+        var missions = Missions.Read(save);
+        Assert.All(missions.Where(m => m.Info?.Kind == MissionKind.Story && m.Objectives.Count > 0), m => Assert.Equal(Medal.Gold, m.Medal));
+        Assert.All(missions.Where(m => m.Info?.Kind == MissionKind.Stranger), m => Assert.False(m.HasMedal));
+        var ungraded = missions.Where(m => m.Medal == Medal.Bronze && !m.HasMedal).ToList();
+        Assert.Contains(ungraded, m => m.Info?.Kind == MissionKind.Stranger);
+        Assert.Contains(ungraded, m => m.Code == "GUA1");
+        Assert.Contains(ungraded, m => m.Info?.Kind == MissionKind.Side);
+
+        var stranger = ungraded.First(m => m.Info?.Kind == MissionKind.Stranger);
+        Assert.Throws<InvalidOperationException>(() => Missions.SetMedal(save, stranger, Medal.Gold));
+        Missions.SetAllGold(save);
+        var after = Missions.Read(Reload(save));
+        Assert.All(ungraded, m => Assert.Equal(Medal.Bronze, after[m.Index].Medal));
+    }
+
     [Theory]
     [InlineData(0, 1, Medal.Bronze)]
     [InlineData(1, 1, Medal.Gold)]
