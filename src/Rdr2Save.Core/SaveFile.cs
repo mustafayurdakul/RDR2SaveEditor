@@ -43,8 +43,14 @@ public sealed class SaveFile
 
     public const uint ChksSeed = 0x3FAC7125;
 
-    // Append inside PSIN so offsets into existing CODE records stay valid throughout an edit.
-    internal int AppendCodeBlock(uint type, byte[] data)
+    /// <summary>
+    /// Resizes CODE block <paramref name="index"/> (0-based PMAP entry) to <paramref name="newLength"/> bytes, laid
+    /// out the way the game writes saves of different sizes: blocks stay 16-byte aligned with 'p' padding, and
+    /// everything after the block (later blocks, PMAP, the other sections) moves by the same amount. PSO pointers
+    /// name a block and an offset inside it, so they stay valid. Body offsets at or past <c>At</c> move by
+    /// <c>Shift</c>. New bytes are 'p' for the caller to fill; when shrinking, the bytes past the new end are dropped.
+    /// </summary>
+    internal (int At, int Shift) ResizeBlock(int index, int newLength)
     {
         var sections = Sections;
         var code = sections[0];
@@ -56,35 +62,57 @@ public sealed class SaveFile
             throw new InvalidDataException("Unsupported CODE section layout.");
         int mapSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(map + 4));
         int count = BinaryPrimitives.ReadUInt16BigEndian(Body.AsSpan(map + 16));
-        if (count == ushort.MaxValue || mapSize != 24 + count * 16 || mapSize > code.ChksOffset - map)
+        if ((uint)index >= (uint)count || mapSize != 24 + count * 16 || mapSize > code.ChksOffset - map)
             throw new InvalidDataException("Unsupported CODE block map.");
 
-        int blockOffset = (psinSize + 15) & ~15;
-        int dataGrowth = (blockOffset - psinSize + data.Length + 15) & ~15;
-        int growth = dataGrowth + 16;
-        var body = new byte[checked(Body.Length + growth)];
-        Body.AsSpan(0, map).CopyTo(body);
-        body.AsSpan(map, dataGrowth).Fill((byte)'p');
-        data.CopyTo(body, psin + blockOffset);
-        int newMap = map + dataGrowth;
-        Body.AsSpan(map, mapSize).CopyTo(body.AsSpan(newMap));
-        Body.AsSpan(map + mapSize).CopyTo(body.AsSpan(newMap + mapSize + 16));
+        static Span<byte> Entry(byte[] body, int map, int i) => body.AsSpan(map + 24 + i * 16, 16);
+        int start = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, index)[4..]);
+        int length = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, index)[12..]);
+        int end = start + length;
+        int next = psinSize;   // where the following block, or the end of PSIN, begins
+        for (int i = 0; i < count; i++)
+        {
+            if (i == index) continue;
+            int otherStart = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, i)[4..]);
+            int otherLength = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, i)[12..]);
+            if (otherStart >= end) next = Math.Min(next, otherStart);
+            else if (otherStart + otherLength > start) throw new InvalidDataException("CODE blocks overlap.");
+        }
+        if (start < 8 || length < 0 || end > next || newLength < 0)
+            throw new InvalidDataException("Unsupported CODE block layout.");
 
-        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(psin + 4), psinSize + dataGrowth);
-        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(newMap + 4), mapSize + 16);
-        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(newMap + 16), (ushort)(count + 1));
-        var entry = body.AsSpan(newMap + mapSize, 16);
-        BinaryPrimitives.WriteUInt32BigEndian(entry, type);
-        BinaryPrimitives.WriteInt32BigEndian(entry[4..], blockOffset);
-        BinaryPrimitives.WriteInt32BigEndian(entry[12..], data.Length);
+        int newEnd = checked(start + newLength);
+        int alignedEnd = (newEnd + 15) & ~15;
+        // Only move what the resize needs: never take away padding the block did not use.
+        int shift = newLength >= length ? Math.Max(0, alignedEnd - next) : Math.Min(0, alignedEnd - next);
+        var body = Body;
+        int at = psin + next;
+        if (shift != 0)
+        {
+            if (next % 16 != 0) throw new InvalidDataException("Unsupported CODE block alignment.");
+            body = new byte[checked(Body.Length + shift)];
+            Body.AsSpan(0, Math.Min(at, at + shift)).CopyTo(body);
+            Body.AsSpan(at).CopyTo(body.AsSpan(at + shift));
 
-        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12), code.PsoSize + growth);
-        for (int i = 1; i < sections.Count; i++)
-            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x14 + (i - 1) * 16 + 8), sections[i].Offset + growth);
-        int checksum = code.ChksOffset + growth;
-        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(checksum + 8), checksum + Section.ChksSize - psin);
+            map += shift;
+            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(psin + 4), psinSize + shift);
+            for (int i = 0; i < count; i++)
+            {
+                var entry = Entry(body, map, i);
+                int blockStart = BinaryPrimitives.ReadInt32BigEndian(entry[4..]);
+                if (blockStart >= next) BinaryPrimitives.WriteInt32BigEndian(entry[4..], blockStart + shift);
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12), code.PsoSize + shift);
+            for (int i = 1; i < sections.Count; i++)
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x14 + (i - 1) * 16 + 8), sections[i].Offset + shift);
+            int checksum = code.ChksOffset + shift;
+            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(checksum + 8), checksum + Section.ChksSize - psin);
+        }
+        if (newLength < length) body.AsSpan(psin + newEnd, next + shift - newEnd).Fill((byte)'p');
+        else body.AsSpan(psin + end, next + shift - end).Fill((byte)'p');
+        BinaryPrimitives.WriteInt32BigEndian(Entry(body, map, index)[12..], newLength);
         Body = body;
-        return count + 1;
+        return (at, shift);
     }
 
     /// <summary>Recomputes every section's CHKS and the header checksum at 0x10C, then encrypts.</summary>

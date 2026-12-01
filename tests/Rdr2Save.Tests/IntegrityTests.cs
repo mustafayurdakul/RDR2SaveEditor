@@ -89,32 +89,45 @@ public class IntegrityTests
         Assert.Equal(rush, Achievements.Get(after, Achievements.GoldRush));
         Assert.Empty(after.BadChecksums());
 
+        // New objective lists go at the end of the game's hash block. Everything after it moves up together,
+        // and only the size and offset fields that describe that move change.
         var secs = before.Sections;
         int growth = after.Body.Length - before.Body.Length;
         int psin = secs[0].PsoOffset;
         int map = psin + BinaryPrimitives.ReadInt32BigEndian(before.Body.AsSpan(psin + 4));
-        int endOfMap = map + BinaryPrimitives.ReadInt32BigEndian(before.Body.AsSpan(map + 4));
-        if (growth != 0)
+        var blocks = originalPso.Blocks;
+        var newBlocks = new Pso(after.Body, after.Sections[0]).Blocks;
+        int hash = blocks.ToList().FindIndex(b => b.StructHash == 6);
+        int movedFrom = before.Body.Length;   // body offsets from here on moved up by growth
+        Assert.Equal(blocks.Select(b => b.StructHash), newBlocks.Select(b => b.StructHash));
+        if (hash >= 0)
         {
-            Assert.True(growth > 16 && growth % 16 == 0);
-            var newBlocks = new Pso(after.Body, after.Sections[0]).Blocks;
-            Assert.Equal(originalPso.Blocks, newBlocks.SkipLast(1));
-            Assert.Equal(6u, newBlocks[^1].StructHash);
-            Assert.Equal(secs[0].PsoSize + growth, after.Sections[0].PsoSize);
-            Allow(12, 4);
-            Allow(psin + 4, 4);
-            Allow(map + 4, 4);
-            Allow(map + 16, 4);
-            for (int i = 1; i < secs.Count; i++)
-            {
-                Assert.Equal(secs[i].Offset + growth, after.Sections[i].Offset);
-                Allow(0x14 + (i - 1) * 16 + 8, 4);
-            }
+            var hashBlock = blocks[hash];
+            movedFrom = blocks.Where(b => b.Offset >= hashBlock.Offset + hashBlock.Length).Select(b => b.Offset).DefaultIfEmpty(map).Min();
+            Assert.True(newBlocks[hash].Length >= hashBlock.Length);
+            Allow(map + 24 + hash * 16 + 12, 4);                                       // its length
+            Allow(hashBlock.Offset + hashBlock.Length, movedFrom - hashBlock.Offset - hashBlock.Length);   // its padding
         }
-        // Compare every original word at its corresponding location after PSIN and PMAP grow.
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            bool moved = blocks[i].Offset >= movedFrom;
+            Assert.Equal(blocks[i].Offset + (moved ? growth : 0), newBlocks[i].Offset);
+            if (i != hash) Assert.Equal(blocks[i].Length, newBlocks[i].Length);
+            if (moved) Allow(map + 24 + i * 16 + 4, 4);
+        }
+        Assert.True(growth >= 0 && growth % 16 == 0);
+        Assert.Equal(secs[0].PsoSize + growth, after.Sections[0].PsoSize);
+        Allow(12, 4);
+        Allow(psin + 4, 4);
+        for (int i = 1; i < secs.Count; i++)
+        {
+            Assert.Equal(secs[i].Offset + growth, after.Sections[i].Offset);
+            Allow(0x14 + (i - 1) * 16 + 8, 4);
+        }
+        // Compare every original word at its corresponding location after the move.
         for (int o = 0; o < before.Body.Length; o += 4)
         {
-            int shift = growth == 0 || o < map ? 0 : o < endOfMap ? growth - 16 : growth;
+            int shift = o < movedFrom ? 0 : growth;
             if (before.Body.AsSpan(o, 4).SequenceEqual(after.Body.AsSpan(o + shift, 4))) continue;
             bool chks = secs.Any(x => o >= x.ChksOffset + 8 && o < x.ChksOffset + 16);
             Assert.True(allowed.Contains(o) || chks, $"unexpected change at body 0x{o:X}");
@@ -128,7 +141,9 @@ public class IntegrityTests
 
         // Things no edit should affect stay exactly as they were.
         Assert.Equal(Encounters.Read(before), Encounters.Read(after));
-        Assert.Equal(Inventory.Read(before).Where(i => i.Hash != Inventory.CashItem), Inventory.Read(after).Where(i => i.Hash != Inventory.CashItem));
+        // Items after the hash block sit at new offsets when an objective list grew it.
+        Assert.Equal(Inventory.Read(before).Where(i => i.Hash != Inventory.CashItem).Select(i => i with { Offset = 0 }),
+            Inventory.Read(after).Where(i => i.Hash != Inventory.CashItem).Select(i => i with { Offset = 0 }));
         Assert.Equal(Missions.Read(before).Select(m => (m.Hash, m.Timestamp)), Missions.Read(after).Select(m => (m.Hash, m.Timestamp)));
     }
 
@@ -175,10 +190,10 @@ public class IntegrityTests
         Assert.Equal(start + 1, Achievements.Get(s, Achievements.GoldRush));
 
         // Taking the gold away and giving it back does not count twice; the game never lowers progress either.
-        var again = Missions.Read(s).Single(m => m.Offset == story.Offset);
+        var again = Missions.Read(s)[story.Index];
         Missions.SetMedal(s, again, Medal.Silver);
         Assert.Equal(start + 1, Achievements.Get(s, Achievements.GoldRush));
-        Missions.SetMedal(s, Missions.Read(s).Single(m => m.Offset == story.Offset), Medal.Gold);
+        Missions.SetMedal(s, Missions.Read(s)[story.Index], Medal.Gold);
         Assert.InRange(Achievements.Get(s, Achievements.GoldRush)!.Value, start + 1,
             Missions.Read(s).Count(m => m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code)));
     }

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Rdr2Save.Core;
 
 namespace Rdr2Save.Tests;
@@ -42,6 +43,34 @@ public sealed class EditTests : IDisposable
             list.Add(sec?.Name ?? "TABLE");
         }
         return list;
+    }
+
+    const uint ChecklistStruct = 0x20F87B1F;
+
+    static int ChecklistRecord(SaveFile s, uint mission) =>
+        new Pso(s.Body, s.Sections[0]).Instances(ChecklistStruct)
+            .Single(offset => BinaryPrimitives.ReadUInt32BigEndian(s.Body.AsSpan(offset + 8)) == mission);
+
+    /// <summary>
+    /// The mission's stored objective IDs as hex, decoded here independently of the editor, the way the game
+    /// writes them: a 64-bit pointer (block id in the low 20 bits, byte offset above, second word little-endian),
+    /// then count and capacity, which are equal. An empty list is 12 zero bytes.
+    /// </summary>
+    static string StoredGoals(SaveFile s, uint mission)
+    {
+        var descriptor = s.Body.AsSpan(ChecklistRecord(s, mission) + 16, 12);
+        int count = BinaryPrimitives.ReadUInt16BigEndian(descriptor[8..]);
+        if (count == 0)
+        {
+            Assert.Equal(new byte[12], descriptor.ToArray());
+            return "";
+        }
+        Assert.Equal(count, BinaryPrimitives.ReadUInt16BigEndian(descriptor[10..]));
+        ulong pointer = BinaryPrimitives.ReadUInt32BigEndian(descriptor) | (ulong)BinaryPrimitives.ReadUInt32LittleEndian(descriptor[4..]) << 32;
+        var block = new Pso(s.Body, s.Sections[0]).Blocks[(int)(pointer & 0xFFFFF) - 1];
+        Assert.Equal(6u, block.StructHash);
+        Assert.True((long)(pointer >> 20) + count * 4 <= block.Length);
+        return Convert.ToHexString(s.Body, block.Offset + (int)(pointer >> 20), count * 4);
     }
 
     [Fact]
@@ -206,9 +235,7 @@ public sealed class EditTests : IDisposable
         int? progress = Achievements.Get(save, Achievements.GoldRush);
         Missions.SetMedal(save, mission, Medal.Gold);
 
-        var pso = new Pso(save.Body, save.Sections[0]);
-        int record = pso.Instances(0x20F87B1F).Single(offset =>
-            System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(save.Body.AsSpan(offset + 8)) == mission.Hash);
+        int record = ChecklistRecord(save, mission.Hash);
         // Reproduce a gold save with just the first objective checked.
         save.Body[record + 25] = 1;
         save.Body[record + 27] = 1;
@@ -217,11 +244,7 @@ public sealed class EditTests : IDisposable
         Assert.True(mission.NeedsGoldObjectives);
         Missions.SetMedal(partial, mission, Medal.Gold);
         var repaired = Reload(partial);
-        pso = new Pso(repaired.Body, repaired.Sections[0]);
-        uint pointer = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(repaired.Body.AsSpan(record + 16));
-        int start = pso.Blocks[(int)(pointer & 0xFFFFF) - 1].Offset + (int)(pointer >> 20);
-        Assert.Equal(4, repaired.Body[record + 25]);
-        Assert.Equal("F14985B75C46320E7F45295A3DFE3A8A", Convert.ToHexString(repaired.Body, start, 16));
+        Assert.Equal("F14985B75C46320E7F45295A3DFE3A8A", StoredGoals(repaired, mission.Hash));
         Assert.Equal(progress, Achievements.Get(repaired, Achievements.GoldRush));
         Assert.Empty(repaired.BadChecksums());
         var bytes = repaired.Serialize(Corpus.Key);
@@ -269,6 +292,103 @@ public sealed class EditTests : IDisposable
         Assert.Equal(otherGoals, Missions.Read(save).Where(m => m.Code != "SEN1").SelectMany(m => m.Objectives));
     }
 
+    [Fact]
+    public void ObjectiveLists_GoInTheGamesHashBlock_AndReuseTheirRoom()
+    {
+        var untouched = SaveFile.Load(Path.Combine(Corpus.FullDir, "SRDR30015"), Corpus.Key);
+        var save = SaveFile.Load(Path.Combine(Corpus.FullDir, "SRDR30015"), Corpus.Key);
+        var before = new Pso(save.Body, save.Sections[0]).Blocks;
+        int hash = before.ToList().FindIndex(b => b.StructHash == 6);
+        Assert.Equal(1, before.Count(b => b.StructHash == 6));
+        // This hash block is 0x3280 bytes, so new lists land past 4 KB and need the pointer's second word.
+        Assert.Equal(0x3280, before[hash].Length);
+        var sean = Missions.Read(save).Single(m => m.Code == "SEN1");
+        uint stealth = Hashing.Joaat("SEN1_STEALTHKILL"), rope = Hashing.Joaat("SEN1_SHOOTROPE");
+        const uint headshots = 0x7F45295A, health = 0x3DFE3A8A;
+        int HashLength() => new Pso(save.Body, save.Sections[0]).Blocks[hash].Length;
+
+        void Set(params uint[] goals)
+        {
+            Missions.SetObjectives(save, Missions.Read(save)[sean.Index], goals);
+            save = Reload(save);
+            Assert.Equal(string.Concat(sean.Objectives.Where(goal => goals.Contains(goal.Id)).Select(goal => $"{goal.Id:X8}")),
+                StoredGoals(save, sean.Hash));
+            Assert.Empty(save.BadChecksums());
+
+            // Laid out like a game save: the same blocks in the same order, one hash block, 16-byte alignment,
+            // 'p' padding, and every later block moved by the same amount.
+            var blocks = new Pso(save.Body, save.Sections[0]).Blocks;
+            Assert.Equal(before.Select(b => b.StructHash), blocks.Select(b => b.StructHash));
+            int shift = blocks[hash + 1].Offset - before[hash + 1].Offset;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                Assert.Equal(before[i].Offset + (i > hash ? shift : 0), blocks[i].Offset);
+                if (i != hash) Assert.Equal(before[i].Length, blocks[i].Length);
+            }
+            int psin = save.Sections[0].PsoOffset, end = blocks[hash].Offset + blocks[hash].Length;
+            Assert.Equal((end - psin + 15) & ~15, blocks[hash + 1].Offset - psin);
+            Assert.All(save.Body[end..blocks[hash + 1].Offset], b => Assert.Equal((byte)'p', b));
+        }
+
+        Set(rope, health);
+        Assert.Equal(0x3288, HashLength());
+        Assert.Equal("2800000A03000000", Convert.ToHexString(save.Body, ChecklistRecord(save, sean.Hash) + 16, 8));
+
+        // That list now ends the block, so further edits of this mission rewrite it in place.
+        Set(stealth, rope, health);
+        Set(rope);
+        Set(stealth, rope, headshots, health);
+        Assert.Equal(0x3290, HashLength());
+        Set();
+        Assert.Equal(0x3280, HashLength());
+        // SEN1 starts with an empty list in this save, so the body is back to the original except the medal word.
+        Assert.Equal(untouched.Body.Length, save.Body.Length);
+        Assert.Equal(new[] { "CODE" }, ChangedWords(untouched, save));
+    }
+
+    [Theory]
+    [InlineData("unknown objective")]
+    [InlineData("missing block")]
+    [InlineData("past the block")]
+    public void UnreadableChecklist_IsLeftAlone_AndMedalsStillChange(string damage)
+    {
+        var save = SaveFile.Load(Path.Combine(Corpus.FullDir, "SRDR30015"), Corpus.Key);
+        var sean = Missions.Read(save).Single(m => m.Code == "SEN1");
+        Missions.SetObjectives(save, sean, [Hashing.Joaat("SEN1_STEALTHKILL"), Hashing.Joaat("SEN1_SHOOTROPE")]);
+        save = Reload(save);
+        int descriptor = ChecklistRecord(save, sean.Hash) + 16;
+        uint pointer = BinaryPrimitives.ReadUInt32BigEndian(save.Body.AsSpan(descriptor));
+        var hashBlock = new Pso(save.Body, save.Sections[0]).Blocks[(int)(pointer & 0xFFFFF) - 1];
+        switch (damage)
+        {
+            case "unknown objective":
+                int start = (int)(BinaryPrimitives.ReadUInt32LittleEndian(save.Body.AsSpan(descriptor + 4)) << 12 | pointer >> 20);
+                BinaryPrimitives.WriteUInt32BigEndian(save.Body.AsSpan(hashBlock.Offset + start), 0xDEADBEEF);
+                break;
+            case "missing block":
+                BinaryPrimitives.WriteUInt32BigEndian(save.Body.AsSpan(descriptor), (pointer & 0xFFF00000) | 0xFFFFF);
+                break;
+            case "past the block":
+                BinaryPrimitives.WriteUInt32LittleEndian(save.Body.AsSpan(descriptor + 4), 0xFF);
+                break;
+        }
+        save = Reload(save);
+        var checklist = save.Body.AsSpan(descriptor, 12).ToArray();
+
+        // Reading does not throw; the mission just has no objective editor, and medals change as before.
+        var damaged = Missions.Read(save)[sean.Index];
+        Assert.Empty(damaged.Objectives);
+        Assert.Throws<InvalidOperationException>(() => Missions.SetObjectives(save, damaged, []));
+        Missions.SetMedal(save, damaged, Medal.Silver);
+        Missions.SetMedal(save, Missions.Read(save)[sean.Index], Medal.Gold);
+        Missions.SetMedal(save, Missions.Read(save)[sean.Index], Medal.Bronze);
+        Missions.SetAllGold(save);
+        var after = Reload(save);
+        Assert.Equal(Medal.Gold, Missions.Read(after)[sean.Index].Medal);
+        Assert.Equal(checklist, after.Body.AsSpan(ChecklistRecord(after, sean.Hash) + 16, 12).ToArray());
+        Assert.Empty(after.BadChecksums());
+    }
+
     [Theory]
     [InlineData(0, 1, Medal.Bronze)]
     [InlineData(1, 1, Medal.Gold)]
@@ -294,7 +414,7 @@ public sealed class EditTests : IDisposable
         Missions.SetMedal(s, graded, other);
         // The old entry still says the previous medal, so using it again must be refused.
         Assert.Throws<InvalidOperationException>(() => Missions.SetMedal(s, graded, Medal.Gold));
-        Assert.Equal(other, Missions.Read(Reload(s)).Single(m => m.Offset == graded.Offset).Medal);
+        Assert.Equal(other, Missions.Read(Reload(s))[graded.Index].Medal);
     }
 
     [Fact]

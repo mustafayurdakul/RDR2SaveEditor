@@ -11,6 +11,7 @@ public enum Medal { Value0 = 0, Value1 = 1, NoMedal = 2, Bronze = 3, Silver = 4,
 
 public sealed record MissionObjective(uint Id, string Label, bool Completed);
 
+/// <param name="Offset">Body offset of the medal when read. Saving an objective list can move it.</param>
 public sealed record MissionEntry(int Index, int Offset, uint Hash, Medal Medal, uint Timestamp)
 {
     public MissionInfo? Info => MissionCatalog.Find(Hash);
@@ -57,7 +58,7 @@ public static class Missions
     public static void SetMedal(SaveFile s, MissionEntry e, Medal m)
     {
         if (m is not (Medal.Bronze or Medal.Silver or Medal.Gold)) throw new ArgumentOutOfRangeException(nameof(m), "Medal must be bronze, silver or gold.");
-        ValidateEntry(s, e);
+        Locate(s, e);
         if (m == Medal.Gold) MissionObjectives.Write(s, e);
         WriteMedal(s, e, m);
     }
@@ -71,23 +72,29 @@ public static class Missions
 
     public static void SetObjectives(SaveFile save, MissionEntry mission, IReadOnlyCollection<uint> selected)
     {
-        ValidateEntry(save, mission);
+        Locate(save, mission);
         if (mission.Objectives.Count == 0) throw new InvalidOperationException("This mission has no editable objectives.");
         var medal = GradeObjectives(selected.Count, mission.Objectives.Count);
         MissionObjectives.Write(save, mission, selected);
         WriteMedal(save, mission, medal);
     }
 
-    static void ValidateEntry(SaveFile s, MissionEntry e)
+    /// <summary>
+    /// The entry's current medal offset. Storing an objective list can grow the save and move the mission records,
+    /// so an entry read earlier is found again by its index instead of trusting <see cref="MissionEntry.Offset"/>.
+    /// </summary>
+    static int Locate(SaveFile s, MissionEntry e)
     {
         if (!e.HasMedal) throw new InvalidOperationException($"{e.Title} has no medal to change.");
-        if (BinaryPrimitives.ReadUInt32BigEndian(s.Body.AsSpan(e.Offset)) != (uint)e.Medal)
+        var missions = Read(s);
+        if (e.Index >= missions.Count || missions[e.Index] is not { } current || current.Hash != e.Hash || current.Medal != e.Medal)
             throw new InvalidOperationException("Mission entry is stale; read the missions again.");
+        return current.Offset;
     }
 
     static void WriteMedal(SaveFile s, MissionEntry e, Medal m)
     {
-        BinaryPrimitives.WriteUInt32BigEndian(s.Body.AsSpan(e.Offset), (uint)m);
+        BinaryPrimitives.WriteUInt32BigEndian(s.Body.AsSpan(Locate(s, e)), (uint)m);
         // Like the game (flow_controller func_862): a first gold on a counting mission advances Gold Rush.
         if (m == Medal.Gold && e.Medal != Medal.Gold && MissionCatalog.CountsForGoldRush(e.Code)) Achievements.OnNewGold(s);
     }
