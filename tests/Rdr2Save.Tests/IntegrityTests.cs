@@ -44,6 +44,12 @@ public class IntegrityTests
         Allow(honor.Lowest, 4);
         Allow(Stats.Offset(s, Honor.Stat)!.Value, 4);
         var graded = Missions.Read(s).Where(m => m.HasMedal && m.Medal != Medal.Gold).ToList();
+        var repairs = Missions.Read(s).Where(m => m.NeedsGold).ToList();
+        var checklistHashes = repairs.Where(m => m.NeedsGoldObjectives).Select(m => m.Hash).ToHashSet();
+        var originalPso = new Pso(s.Body, s.Sections[0]);
+        foreach (int record in originalPso.Instances(0x20F87B1F))
+            if (checklistHashes.Contains(BinaryPrimitives.ReadUInt32BigEndian(s.Body.AsSpan(record + 8))))
+                Allow(record + 16, 12);
         foreach (var m in graded) Allow(m.Offset, 4);
         if (Achievements.Offset(s, Achievements.GoldRush) is int gr) Allow(gr, 4);
 
@@ -68,7 +74,7 @@ public class IntegrityTests
         Money.SetCents(s, cents);
         Stats.Set(s, Stats.UniqueEncounters, enc);
         Honor.Set(s, newHonor);
-        Assert.Equal(graded.Count, Missions.SetAllGold(s));
+        Assert.Equal(repairs.Count, Missions.SetAllGold(s));
         var after = Reload(s);
 
         // Every value reads back.
@@ -79,15 +85,37 @@ public class IntegrityTests
         Assert.Equal(newHonor, Honor.Get(after));
         Assert.Equal(newHonor, Stats.Get(after, Honor.Stat));
         Assert.All(Missions.Read(after).Where(m => m.HasMedal), m => Assert.Equal(Medal.Gold, m.Medal));
+        Assert.DoesNotContain(Missions.Read(after), m => m.NeedsGold);
         Assert.Equal(rush, Achievements.Get(after, Achievements.GoldRush));
         Assert.Empty(after.BadChecksums());
 
-        // Body: nothing changed outside the allowed words and the CHKS fields.
-        Assert.Equal(before.Body.Length, after.Body.Length);
         var secs = before.Sections;
+        int growth = after.Body.Length - before.Body.Length;
+        int psin = secs[0].PsoOffset;
+        int map = psin + BinaryPrimitives.ReadInt32BigEndian(before.Body.AsSpan(psin + 4));
+        int endOfMap = map + BinaryPrimitives.ReadInt32BigEndian(before.Body.AsSpan(map + 4));
+        if (growth != 0)
+        {
+            Assert.True(growth > 16 && growth % 16 == 0);
+            var newBlocks = new Pso(after.Body, after.Sections[0]).Blocks;
+            Assert.Equal(originalPso.Blocks, newBlocks.SkipLast(1));
+            Assert.Equal(6u, newBlocks[^1].StructHash);
+            Assert.Equal(secs[0].PsoSize + growth, after.Sections[0].PsoSize);
+            Allow(12, 4);
+            Allow(psin + 4, 4);
+            Allow(map + 4, 4);
+            Allow(map + 16, 4);
+            for (int i = 1; i < secs.Count; i++)
+            {
+                Assert.Equal(secs[i].Offset + growth, after.Sections[i].Offset);
+                Allow(0x14 + (i - 1) * 16 + 8, 4);
+            }
+        }
+        // Compare every original word at its corresponding location after PSIN and PMAP grow.
         for (int o = 0; o < before.Body.Length; o += 4)
         {
-            if (before.Body.AsSpan(o, 4).SequenceEqual(after.Body.AsSpan(o, 4))) continue;
+            int shift = growth == 0 || o < map ? 0 : o < endOfMap ? growth - 16 : growth;
+            if (before.Body.AsSpan(o, 4).SequenceEqual(after.Body.AsSpan(o + shift, 4))) continue;
             bool chks = secs.Any(x => o >= x.ChksOffset + 8 && o < x.ChksOffset + 16);
             Assert.True(allowed.Contains(o) || chks, $"unexpected change at body 0x{o:X}");
         }

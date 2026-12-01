@@ -180,14 +180,15 @@ public sealed class EditTests : IDisposable
     {
         var before = Load();
         var s = Load();
-        var graded = Missions.Read(s).Count(m => m.HasMedal && m.Medal != Medal.Gold);
+        var graded = Missions.Read(s).Count(m => m.NeedsGold);
         Assert.Equal(graded, Missions.SetAllGold(s));
         var after = Reload(s);
-        var changed = ChangedWords(before, after);
-        // one word per medal, plus the Gold Rush achievement progress when it moved
-        bool rushMoved = Achievements.Get(before, Achievements.GoldRush) != Achievements.Get(after, Achievements.GoldRush);
-        Assert.Equal(graded + (rushMoved ? 1 : 0), changed.Count);
-        Assert.All(changed, n => Assert.Equal("CODE", n));
+        foreach (var section in before.Sections.Skip(1))
+        {
+            var updated = after.Sections.Single(sec => sec.Name == section.Name);
+            Assert.True(before.Body.AsSpan(section.PsoOffset, section.PsoSize)
+                .SequenceEqual(after.Body.AsSpan(updated.PsoOffset, updated.PsoSize)));
+        }
         var b = Missions.Read(before);
         var a = Missions.Read(after);
         Assert.Equal(b.Select(m => m.Hash), a.Select(m => m.Hash));
@@ -195,6 +196,89 @@ public sealed class EditTests : IDisposable
             Assert.Equal(b[i].HasMedal ? Medal.Gold : b[i].Medal, a[i].Medal);
         Assert.Equal(0, Missions.SetAllGold(after));
     }
+
+    [Fact]
+    public void ExistingGold_RepairsTheFirstShallBeLast_WithoutAdvancingGoldRush()
+    {
+        var save = SaveFile.Load(Path.Combine(Corpus.FullDir, "SRDR30015"), Corpus.Key);
+        var mission = Missions.Read(save).Single(m => m.Code == "SEN1");
+        Assert.Equal(Medal.Gold, mission.Medal);
+        int? progress = Achievements.Get(save, Achievements.GoldRush);
+        Missions.SetMedal(save, mission, Medal.Gold);
+
+        var pso = new Pso(save.Body, save.Sections[0]);
+        int record = pso.Instances(0x20F87B1F).Single(offset =>
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(save.Body.AsSpan(offset + 8)) == mission.Hash);
+        // Reproduce a gold save with just the first objective checked.
+        save.Body[record + 25] = 1;
+        save.Body[record + 27] = 1;
+        var partial = Reload(save);
+        mission = Missions.Read(partial).Single(m => m.Code == "SEN1");
+        Assert.True(mission.NeedsGoldObjectives);
+        Missions.SetMedal(partial, mission, Medal.Gold);
+        var repaired = Reload(partial);
+        pso = new Pso(repaired.Body, repaired.Sections[0]);
+        uint pointer = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(repaired.Body.AsSpan(record + 16));
+        int start = pso.Blocks[(int)(pointer & 0xFFFFF) - 1].Offset + (int)(pointer >> 20);
+        Assert.Equal(4, repaired.Body[record + 25]);
+        Assert.Equal("F14985B75C46320E7F45295A3DFE3A8A", Convert.ToHexString(repaired.Body, start, 16));
+        Assert.Equal(progress, Achievements.Get(repaired, Achievements.GoldRush));
+        Assert.Empty(repaired.BadChecksums());
+        var bytes = repaired.Serialize(Corpus.Key);
+        Missions.SetMedal(repaired, Missions.Read(repaired).Single(m => m.Code == "SEN1"), Medal.Gold);
+        Assert.Equal(bytes, repaired.Serialize(Corpus.Key));
+    }
+
+    [Fact]
+    public void IndividualObjectives_RoundTripExactChoicesAndRegrade()
+    {
+        var save = SaveFile.Load(Path.Combine(Corpus.FullDir, "SRDR30015"), Corpus.Key);
+        MissionEntry Sean() => Missions.Read(save).Single(m => m.Code == "SEN1");
+        var original = Sean();
+        Assert.Equal(4, original.Objectives.Count);
+        var otherGoals = Missions.Read(save).Where(m => m.Code != "SEN1").SelectMany(m => m.Objectives).ToArray();
+        int? progress = Achievements.Get(save, Achievements.GoldRush);
+        uint stealth = Hashing.Joaat("SEN1_STEALTHKILL"), rope = Hashing.Joaat("SEN1_SHOOTROPE");
+        const uint headshots = 0x7F45295A, health = 0x3DFE3A8A;
+
+        void Check(Medal expected, params uint[] selected)
+        {
+            Missions.SetObjectives(save, Sean(), selected);
+            save = Reload(save);
+            var mission = Sean();
+            Assert.Equal(expected, mission.Medal);
+            Assert.Equal(selected.Order(), mission.Objectives.Where(goal => goal.Completed).Select(goal => goal.Id).Order());
+            Assert.Empty(save.BadChecksums());
+        }
+
+        Check(Medal.Bronze);
+        Check(Medal.Bronze, rope);
+        Check(Medal.Silver, rope, health);
+        var previousSilver = Sean();
+        Check(Medal.Silver, stealth, headshots);
+        Assert.Throws<InvalidOperationException>(() => Missions.SetObjectives(save, previousSilver, [rope, headshots]));
+        Assert.Throws<ArgumentException>(() => Missions.SetObjectives(save, Sean(), [rope, rope]));
+        Assert.Throws<ArgumentException>(() => Missions.SetObjectives(save, Sean(), [0xFFFFFFFF]));
+        Check(Medal.Silver, stealth, rope, health);
+        Check(Medal.Gold, stealth, rope, headshots, health);
+        Check(Medal.Silver, rope, health);
+        var bytes = save.Serialize(Corpus.Key);
+        Check(Medal.Silver, health, rope);
+        Assert.Equal(bytes, save.Serialize(Corpus.Key));
+        Assert.Equal(progress, Achievements.Get(save, Achievements.GoldRush));
+        Assert.Equal(otherGoals, Missions.Read(save).Where(m => m.Code != "SEN1").SelectMany(m => m.Objectives));
+    }
+
+    [Theory]
+    [InlineData(0, 1, Medal.Bronze)]
+    [InlineData(1, 1, Medal.Gold)]
+    [InlineData(1, 2, Medal.Silver)]
+    [InlineData(1, 3, Medal.Bronze)]
+    [InlineData(2, 3, Medal.Silver)]
+    [InlineData(2, 5, Medal.Bronze)]
+    [InlineData(3, 5, Medal.Silver)]
+    public void ObjectiveGrade_UsesTheGameThresholds(int completed, int total, Medal expected) =>
+        Assert.Equal(expected, Missions.GradeObjectives(completed, total));
 
     [Fact]
     public void Medal_Rules()

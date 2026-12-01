@@ -290,6 +290,12 @@
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Text="{x:Bind Detail}" Style="{StaticResource Secondary}" />
+                                                <HyperlinkButton Content="Edit objectives…" Padding="0" Tag="{x:Bind}"
+                                                                 Visibility="{x:Bind ObjectivesVisibility}"
+                                                                 Click="EditObjectives_Click" />
+                                                <HyperlinkButton Content="Complete missing objectives" Padding="0"
+                                                                 Visibility="{x:Bind RepairVisibility, Mode=OneWay}"
+                                                                 Click="{x:Bind CompleteGold}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                                 <TextBlock Text="Changed" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
@@ -303,7 +309,7 @@
                                                             <TextBlock Text="Gold" />
                                                         </StackPanel>
                                                     </ComboBoxItem>
-                                                    <ComboBoxItem>
+                                                    <ComboBoxItem IsEnabled="{x:Bind SilverAvailable}">
                                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                                             <Ellipse Width="10" Height="10" Fill="#96A0AC" VerticalAlignment="Center" />
                                                             <TextBlock Text="Silver" />

@@ -211,9 +211,11 @@ static int SetMedal(string savePath, string missionCode, string medalText, strin
             Console.WriteLine($"{mission.Title}: completed without medal, left as is.");
             continue;
         }
-        if (mission.Medal == medal) continue;
+        if (mission.Medal == medal && !(medal == Medal.Gold && mission.NeedsGoldObjectives)) continue;
         Missions.SetMedal(save, mission, medal);
-        Console.WriteLine($"{mission.Title}: {mission.Medal} -> {medal}");
+        Console.WriteLine(mission.Medal == medal
+            ? $"{mission.Title}: completed gold objectives"
+            : $"{mission.Title}: {mission.Medal} -> {medal}");
         changed++;
     }
     if (changed == 0)
@@ -221,7 +223,7 @@ static int SetMedal(string savePath, string missionCode, string medalText, strin
         Console.WriteLine(targets.Any(mission => mission.HasMedal) ? $"Already {medal}; nothing written." : "Nothing written.");
         return 0;
     }
-    Console.WriteLine($"{changed} medal(s) changed -> {WriteSave(save, savePath, outputPath)}");
+    Console.WriteLine($"{changed} mission(s) updated -> {WriteSave(save, savePath, outputPath)}");
     return 0;
 }
 

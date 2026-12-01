@@ -9,6 +9,8 @@ namespace Rdr2Save.Core;
 /// </summary>
 public enum Medal { Value0 = 0, Value1 = 1, NoMedal = 2, Bronze = 3, Silver = 4, Gold = 5 }
 
+public sealed record MissionObjective(uint Id, string Label, bool Completed);
+
 public sealed record MissionEntry(int Index, int Offset, uint Hash, Medal Medal, uint Timestamp)
 {
     public MissionInfo? Info => MissionCatalog.Find(Hash);
@@ -18,6 +20,9 @@ public sealed record MissionEntry(int Index, int Offset, uint Hash, Medal Medal,
     public string GroupName => MissionCatalog.GroupName(GroupOrder);
     /// <summary>Only graded missions (bronze/silver/gold) can be changed; no-medal entries stay as they are.</summary>
     public bool HasMedal => Medal is Medal.Bronze or Medal.Silver or Medal.Gold;
+    public IReadOnlyList<MissionObjective> Objectives { get; internal init; } = [];
+    public bool NeedsGoldObjectives => Objectives.Any(goal => !goal.Completed);
+    public bool NeedsGold => HasMedal && (Medal != Medal.Gold || NeedsGoldObjectives);
 }
 
 /// <summary>
@@ -36,16 +41,52 @@ public static class Missions
         int timestamp = pso.FieldOffset(EntryStruct, TimeField);
         uint ReadWord(int offset) => BinaryPrimitives.ReadUInt32BigEndian(s.Body.AsSpan(offset));
 
-        return pso.Instances(EntryStruct).Select((offset, index) => new MissionEntry(
-            index, offset + medal, ReadWord(offset + name), (Medal)ReadWord(offset + medal), ReadWord(offset + timestamp))).ToList();
+        var objectives = MissionObjectives.Read(s, pso);
+        return pso.Instances(EntryStruct).Select((offset, index) =>
+        {
+            uint hash = ReadWord(offset + name);
+            return new MissionEntry(index, offset + medal, hash, (Medal)ReadWord(offset + medal), ReadWord(offset + timestamp))
+            {
+                Objectives = objectives.TryGetValue(hash, out var checklist)
+                    ? checklist.Required.Select(id => new MissionObjective(id, MissionObjectives.Labels[id], checklist.Completed.Contains(id))).ToArray()
+                    : [],
+            };
+        }).ToList();
     }
 
     public static void SetMedal(SaveFile s, MissionEntry e, Medal m)
     {
-        if (!e.HasMedal) throw new InvalidOperationException($"{e.Title} has no medal to change.");
         if (m is not (Medal.Bronze or Medal.Silver or Medal.Gold)) throw new ArgumentOutOfRangeException(nameof(m), "Medal must be bronze, silver or gold.");
+        ValidateEntry(s, e);
+        if (m == Medal.Gold) MissionObjectives.Write(s, e);
+        WriteMedal(s, e, m);
+    }
+
+    public static Medal GradeObjectives(int completed, int total)
+    {
+        if (total <= 0 || completed < 0 || completed > total) throw new ArgumentOutOfRangeException();
+        if (completed == total) return Medal.Gold;
+        return 2L * completed >= total ? Medal.Silver : Medal.Bronze;
+    }
+
+    public static void SetObjectives(SaveFile save, MissionEntry mission, IReadOnlyCollection<uint> selected)
+    {
+        ValidateEntry(save, mission);
+        if (mission.Objectives.Count == 0) throw new InvalidOperationException("This mission has no editable objectives.");
+        var medal = GradeObjectives(selected.Count, mission.Objectives.Count);
+        MissionObjectives.Write(save, mission, selected);
+        WriteMedal(save, mission, medal);
+    }
+
+    static void ValidateEntry(SaveFile s, MissionEntry e)
+    {
+        if (!e.HasMedal) throw new InvalidOperationException($"{e.Title} has no medal to change.");
         if (BinaryPrimitives.ReadUInt32BigEndian(s.Body.AsSpan(e.Offset)) != (uint)e.Medal)
             throw new InvalidOperationException("Mission entry is stale; read the missions again.");
+    }
+
+    static void WriteMedal(SaveFile s, MissionEntry e, Medal m)
+    {
         BinaryPrimitives.WriteUInt32BigEndian(s.Body.AsSpan(e.Offset), (uint)m);
         // Like the game (flow_controller func_862): a first gold on a counting mission advances Gold Rush.
         if (m == Medal.Gold && e.Medal != Medal.Gold && MissionCatalog.CountsForGoldRush(e.Code)) Achievements.OnNewGold(s);
@@ -55,7 +96,7 @@ public static class Missions
     public static int SetAllGold(SaveFile s)
     {
         int changed = 0;
-        foreach (var mission in Read(s).Where(mission => mission.HasMedal && mission.Medal != Medal.Gold))
+        foreach (var mission in Read(s).Where(mission => mission.NeedsGold))
         {
             SetMedal(s, mission, Medal.Gold);
             changed++;

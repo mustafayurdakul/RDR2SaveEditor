@@ -74,6 +74,57 @@ public sealed partial class MainWindow
 
     void AllGold_Click(object sender, RoutedEventArgs e) => SetGold(groups.SelectMany(g => g.Rows), "this save");
 
+    async void EditObjectives_Click(object sender, RoutedEventArgs e)
+    {
+        if (dialogOpen || sender is not FrameworkElement { Tag: MissionRow row } || !row.HasObjectives) return;
+
+        var selection = row.SelectedObjectives.ToHashSet();
+        var summary = new TextBlock();
+        void UpdateMedal()
+        {
+            int total = row.Entry.Objectives.Count;
+            var medal = Missions.GradeObjectives(selection.Count, total);
+            summary.Text = $"{medal} · {selection.Count} of {total} objectives";
+            summary.Foreground = MedalStyle.Brush(medal);
+        }
+
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(summary);
+        foreach (var goal in row.Entry.Objectives)
+        {
+            var box = new CheckBox
+            {
+                Content = new TextBlock { Text = goal.Label, TextWrapping = TextWrapping.Wrap },
+                IsChecked = selection.Contains(goal.Id),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, goal.Label);
+            box.Click += (_, _) =>
+            {
+                if (box.IsChecked == true) selection.Add(goal.Id);
+                else selection.Remove(goal.Id);
+                UpdateMedal();
+            };
+            panel.Children.Add(box);
+        }
+        UpdateMedal();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = row.Title,
+            Content = new ScrollViewer { Content = panel, HorizontalScrollMode = ScrollMode.Disabled },
+            PrimaryButtonText = "Apply",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        dialogOpen = true;
+        try
+        {
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary) row.ApplyObjectives(selection);
+        }
+        finally { dialogOpen = false; }
+    }
+
     void GroupGold_Click(object sender, RoutedEventArgs e)
     {
         if (GroupGoldButton.Tag is int order && groups.FirstOrDefault(g => g.Order == order) is { } g) SetGold(g.Rows, g.Name);
@@ -81,8 +132,8 @@ public sealed partial class MainWindow
 
     void SetGold(IEnumerable<MissionRow> rows, string where)
     {
-        var changedRows = rows.Where(row => row.HasMedal && row.Medal != Medal.Gold).ToList();
-        foreach (var row in changedRows) row.Medal = Medal.Gold;
+        var changedRows = rows.Where(row => row.HasMedal && (row.Medal != Medal.Gold || row.CanCompleteObjectives)).ToList();
+        foreach (var row in changedRows) row.CompleteGold();
 
         int changed = changedRows.Count;
         ShowStatus(InfoBarSeverity.Informational, changed == 0 ? "Nothing to change" : $"{changed} mission(s) set to gold",

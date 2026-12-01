@@ -106,8 +106,8 @@ public sealed partial class MainWindow
         if (Cents() != originalCents) list.Add("cash");
         if (originalEncounters != null && EncounterCount() != originalEncounters) list.Add("random encounters");
         if (originalHonor != null && HonorValue() != originalHonor) list.Add("honor");
-        int medals = groups.Sum(g => g.Rows.Count(r => r.IsModified));
-        if (medals > 0) list.Add(medals == 1 ? "1 medal" : $"{medals} medals");
+        int missions = groups.Sum(g => g.Rows.Count(r => r.IsModified));
+        if (missions > 0) list.Add(missions == 1 ? "1 mission" : $"{missions} missions");
         return list;
     }
 
@@ -143,8 +143,11 @@ public sealed partial class MainWindow
             if (cents != originalCents) Money.SetCents(save, cents);
             if (originalEncounters != null && encounters != originalEncounters) Stats.Set(save, Stats.UniqueEncounters, encounters);
             if (originalHonor != null && honor != originalHonor) Honor.Set(save, honor);
-            foreach (var r in groups.SelectMany(g => g.Rows).Where(r => r.IsModified))
-                Missions.SetMedal(save, r.Entry, r.Medal);
+            foreach (var row in groups.SelectMany(group => group.Rows).Where(row => row.IsModified))
+            {
+                if (row.HasObjectives) Missions.SetObjectives(save, row.Entry, row.SelectedObjectives);
+                else Missions.SetMedal(save, row.Entry, row.Medal);
+            }
 
             var bak = save.Save(path, key);
             var saved = path;

@@ -15,6 +15,10 @@ dotnet build RDR2SaveEditor.sln -c Release
 2. If prompted, use **Find save key…** and follow the dialog. The editor remembers the key on this PC.
 3. Close the game, make your edits, and click **Save** or press **Ctrl+S**. The editor keeps a timestamped `.bak` beside the original slot.
 
+Setting a mission to gold also fills its objective checklist. For an existing gold medal with unchecked boxes, open the chapter and choose **Complete missing objectives**, then **Save**. **All to gold** also repairs incomplete gold checklists.
+
+To choose individual objectives, open a chapter and click **Edit objectives…** under the mission name. Tick or clear the objectives to preview the medal. Choose **Apply**, then **Save**. Completing at least half earns silver, and completing all earns gold.
+
 ## Screenshots
 
 | Save overview | Chapter medals |

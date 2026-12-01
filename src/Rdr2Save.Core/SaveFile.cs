@@ -22,7 +22,7 @@ public sealed class SaveFile
 {
     public const int HeaderSize = 0x110;
     public byte[] Header { get; }
-    public byte[] Body { get; }
+    public byte[] Body { get; private set; }
 
     SaveFile(byte[] header, byte[] body)
     {
@@ -42,6 +42,50 @@ public sealed class SaveFile
     }
 
     public const uint ChksSeed = 0x3FAC7125;
+
+    // Append inside PSIN so offsets into existing CODE records stay valid throughout an edit.
+    internal int AppendCodeBlock(uint type, byte[] data)
+    {
+        var sections = Sections;
+        var code = sections[0];
+        int psin = code.PsoOffset;
+        int psinSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(psin + 4));
+        int map = checked(psin + psinSize);
+        if (code.ChksOffset < 0 || !Body.AsSpan(psin, 4).SequenceEqual("PSIN"u8) ||
+            psinSize < 8 || map > code.ChksOffset - 24 || !Body.AsSpan(map, 4).SequenceEqual("PMAP"u8))
+            throw new InvalidDataException("Unsupported CODE section layout.");
+        int mapSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(map + 4));
+        int count = BinaryPrimitives.ReadUInt16BigEndian(Body.AsSpan(map + 16));
+        if (count == ushort.MaxValue || mapSize != 24 + count * 16 || mapSize > code.ChksOffset - map)
+            throw new InvalidDataException("Unsupported CODE block map.");
+
+        int blockOffset = (psinSize + 15) & ~15;
+        int dataGrowth = (blockOffset - psinSize + data.Length + 15) & ~15;
+        int growth = dataGrowth + 16;
+        var body = new byte[checked(Body.Length + growth)];
+        Body.AsSpan(0, map).CopyTo(body);
+        body.AsSpan(map, dataGrowth).Fill((byte)'p');
+        data.CopyTo(body, psin + blockOffset);
+        int newMap = map + dataGrowth;
+        Body.AsSpan(map, mapSize).CopyTo(body.AsSpan(newMap));
+        Body.AsSpan(map + mapSize).CopyTo(body.AsSpan(newMap + mapSize + 16));
+
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(psin + 4), psinSize + dataGrowth);
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(newMap + 4), mapSize + 16);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(newMap + 16), (ushort)(count + 1));
+        var entry = body.AsSpan(newMap + mapSize, 16);
+        BinaryPrimitives.WriteUInt32BigEndian(entry, type);
+        BinaryPrimitives.WriteInt32BigEndian(entry[4..], blockOffset);
+        BinaryPrimitives.WriteInt32BigEndian(entry[12..], data.Length);
+
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12), code.PsoSize + growth);
+        for (int i = 1; i < sections.Count; i++)
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x14 + (i - 1) * 16 + 8), sections[i].Offset + growth);
+        int checksum = code.ChksOffset + growth;
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(checksum + 8), checksum + Section.ChksSize - psin);
+        Body = body;
+        return count + 1;
+    }
 
     /// <summary>Recomputes every section's CHKS and the header checksum at 0x10C, then encrypts.</summary>
     public byte[] Serialize(byte[] key)

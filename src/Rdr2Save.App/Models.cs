@@ -36,17 +36,25 @@ public sealed class MissionRow : Observable
 {
     readonly Action changed;
     Medal medal;
+    readonly HashSet<uint> originalSelection;
+    HashSet<uint> selected;
 
     public MissionRow(MissionEntry entry, Action changed)
     {
         Entry = entry;
         medal = entry.Medal;
+        originalSelection = entry.Objectives.Where(goal => goal.Completed).Select(goal => goal.Id).ToHashSet();
+        selected = new HashSet<uint>(originalSelection);
         this.changed = changed;
     }
 
     public MissionEntry Entry { get; }
     public string Title => Entry.Title;
     public bool HasMedal => Entry.HasMedal;
+    public bool HasObjectives => HasMedal && Entry.Objectives.Count > 0;
+    public Visibility ObjectivesVisibility => HasObjectives ? Visibility.Visible : Visibility.Collapsed;
+    public bool SilverAvailable => !HasObjectives || Entry.Objectives.Count > 1;
+    public IReadOnlyCollection<uint> SelectedObjectives => selected;
 
     public string Detail => $"#{Entry.Index + 1} · {Entry.Code} · " + (Entry.Info?.Kind switch
     {
@@ -70,13 +78,23 @@ public sealed class MissionRow : Observable
         set
         {
             if (medal == value || !HasMedal) return;
+            if (HasObjectives)
+            {
+                // Keep as many existing selections as the requested medal allows.
+                int total = Entry.Objectives.Count;
+                if (value == Medal.Silver && !SilverAvailable) return;
+                int count = value switch
+                {
+                    Medal.Gold => total,
+                    Medal.Silver => Math.Clamp(selected.Count, (total + 1) / 2, total - 1),
+                    Medal.Bronze => Math.Min(selected.Count, (total - 1) / 2),
+                    _ => throw new ArgumentOutOfRangeException(nameof(value)),
+                };
+                ApplyObjectives(Entry.Objectives.OrderByDescending(goal => selected.Contains(goal.Id)).Take(count).Select(goal => goal.Id));
+                return;
+            }
             medal = value;
-            Raise();
-            Raise(nameof(MedalIndex));
-            Raise(nameof(MedalBrush));
-            Raise(nameof(IsModified));
-            Raise(nameof(ModifiedVisibility));
-            changed();
+            NotifyEdit();
         }
     }
 
@@ -91,7 +109,36 @@ public sealed class MissionRow : Observable
         }
     }
 
-    public bool IsModified => medal != Entry.Medal;
+    public bool CanCompleteObjectives => medal == Medal.Gold && HasObjectives && selected.Count < Entry.Objectives.Count;
+    public Visibility RepairVisibility => CanCompleteObjectives ? Visibility.Visible : Visibility.Collapsed;
+    public void CompleteGold()
+    {
+        if (medal != Medal.Gold) Medal = Medal.Gold;
+        else if (CanCompleteObjectives) ApplyObjectives(Entry.Objectives.Select(goal => goal.Id));
+    }
+
+    public void ApplyObjectives(IEnumerable<uint> ids)
+    {
+        var selection = ids.ToHashSet();
+        var grade = Missions.GradeObjectives(selection.Count, Entry.Objectives.Count);
+        if (medal == grade && selected.SetEquals(selection)) return;
+        selected = selection;
+        medal = grade;
+        NotifyEdit();
+    }
+
+    void NotifyEdit()
+    {
+        Raise(nameof(Medal));
+        Raise(nameof(MedalIndex));
+        Raise(nameof(MedalBrush));
+        Raise(nameof(IsModified));
+        Raise(nameof(ModifiedVisibility));
+        Raise(nameof(RepairVisibility));
+        changed();
+    }
+
+    public bool IsModified => medal != Entry.Medal || !selected.SetEquals(originalSelection);
     public Visibility ModifiedVisibility => IsModified ? Visibility.Visible : Visibility.Collapsed;
     public Brush MedalBrush => MedalStyle.Brush(medal);
     public string MedalGlyph => HasMedal ? "" : "";
