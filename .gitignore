@@ -1,0 +1,15 @@
+# .NET build, publish, and test output
+[Bb]in/
+[Oo]bj/
+/dist/
+TestResults/
+
+# Visual Studio per-user settings
+.vs/
+*.suo
+*.user
+
+# Local game saves, profile backups, and decryption key
+/test-saves/
+/profile-backups/
+save.key

@@ -1,0 +1,50 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{3B7AB0B2-D406-453B-8310-A8AD468683A1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rdr2Save.Core", "src\Rdr2Save.Core\Rdr2Save.Core.csproj", "{96B31974-94FE-470C-B2D3-0C7DC947C522}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rdr2Save.Cli", "src\Rdr2Save.Cli\Rdr2Save.Cli.csproj", "{FC5722B8-9DAE-4A41-90DA-42C54F1E3CDA}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rdr2Save.App", "src\Rdr2Save.App\Rdr2Save.App.csproj", "{0DAC6B39-FA19-4FA9-9994-E22287DC34B9}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{144A3838-0CEA-4245-8678-389345C3DB24}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rdr2Save.Tests", "tests\Rdr2Save.Tests\Rdr2Save.Tests.csproj", "{172DD46F-3566-4422-B962-303D902AF8C9}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{96B31974-94FE-470C-B2D3-0C7DC947C522}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{96B31974-94FE-470C-B2D3-0C7DC947C522}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{96B31974-94FE-470C-B2D3-0C7DC947C522}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{96B31974-94FE-470C-B2D3-0C7DC947C522}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FC5722B8-9DAE-4A41-90DA-42C54F1E3CDA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FC5722B8-9DAE-4A41-90DA-42C54F1E3CDA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FC5722B8-9DAE-4A41-90DA-42C54F1E3CDA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FC5722B8-9DAE-4A41-90DA-42C54F1E3CDA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0DAC6B39-FA19-4FA9-9994-E22287DC34B9}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{0DAC6B39-FA19-4FA9-9994-E22287DC34B9}.Debug|Any CPU.Build.0 = Debug|x64
+		{0DAC6B39-FA19-4FA9-9994-E22287DC34B9}.Release|Any CPU.ActiveCfg = Release|x64
+		{0DAC6B39-FA19-4FA9-9994-E22287DC34B9}.Release|Any CPU.Build.0 = Release|x64
+		{172DD46F-3566-4422-B962-303D902AF8C9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{172DD46F-3566-4422-B962-303D902AF8C9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{172DD46F-3566-4422-B962-303D902AF8C9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{172DD46F-3566-4422-B962-303D902AF8C9}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{96B31974-94FE-470C-B2D3-0C7DC947C522} = {3B7AB0B2-D406-453B-8310-A8AD468683A1}
+		{FC5722B8-9DAE-4A41-90DA-42C54F1E3CDA} = {3B7AB0B2-D406-453B-8310-A8AD468683A1}
+		{0DAC6B39-FA19-4FA9-9994-E22287DC34B9} = {3B7AB0B2-D406-453B-8310-A8AD468683A1}
+		{172DD46F-3566-4422-B962-303D902AF8C9} = {144A3838-0CEA-4245-8678-389345C3DB24}
+	EndGlobalSection
+EndGlobal
