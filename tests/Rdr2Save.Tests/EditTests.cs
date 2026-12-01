@@ -3,7 +3,7 @@ using Rdr2Save.Core;
 
 namespace Rdr2Save.Tests;
 
-/// <summary>Edits on a temp copy of the newest slot: each edit must change exactly the bytes it is meant to.</summary>
+/// <summary>Edits on a temp copy of an unedited save: each edit must change exactly the bytes it is meant to.</summary>
 public sealed class EditTests : IDisposable
 {
     readonly string dir, path;
@@ -458,22 +458,18 @@ public sealed class EditTests : IDisposable
     }
 
     [Fact]
-    public void Save_KeepsBackupOfOriginal_AndLeavesNoTempFile()
+    public void Save_LeavesNoOtherFileBehind()
     {
+        // Portable: saving replaces the slot and creates nothing else, no backup and no temp file.
+        var before = Directory.EnumerateFiles(dir).Order().ToList();
         var s = Load();
         s.Title = "first";
-        var bak1 = s.Save(path, Corpus.Key);
+        s.Save(path, Corpus.Key);
         s.Title = "second";
-        var bak2 = s.Save(path, Corpus.Key);
+        s.Save(path, Corpus.Key);
 
-        Assert.NotNull(bak1);
-        Assert.NotNull(bak2);
-        Assert.NotEqual(bak1, bak2);                        // same second -> "-1" suffix instead of overwriting
-        Assert.Equal(original, File.ReadAllBytes(bak1!));
-        Assert.Equal("first", SaveFile.Load(bak2!, Corpus.Key).Title);
         Assert.Equal("second", Load().Title);
-        Assert.Empty(Directory.EnumerateFiles(dir, "*.tmp"));
-        Assert.Matches(@"^SRDR30000\.\d{8}-\d{6}(-\d+)?\.bak$", Path.GetFileName(bak1));
+        Assert.Equal(before, Directory.EnumerateFiles(dir).Order());
     }
 
     [Fact]
@@ -486,11 +482,12 @@ public sealed class EditTests : IDisposable
     }
 
     [Fact]
-    public void Save_ToNewFile_ReturnsNoBackup()
+    public void Save_ToNewFile_WritesOnlyThatFile()
     {
         var p = Path.Combine(dir, "new");
-        Assert.Null(Load().Save(p, Corpus.Key));
+        Load().Save(p, Corpus.Key);
         Assert.Equal(original, File.ReadAllBytes(p));
+        Assert.Equal(new[] { path, p }.Order(), Directory.EnumerateFiles(dir).Order());
     }
 
     [Fact]

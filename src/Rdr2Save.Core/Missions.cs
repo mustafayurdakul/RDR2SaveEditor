@@ -63,7 +63,7 @@ public static class Missions
     public static void SetMedal(SaveFile s, MissionEntry e, Medal m)
     {
         if (m is not (Medal.Bronze or Medal.Silver or Medal.Gold)) throw new ArgumentOutOfRangeException(nameof(m), "Medal must be bronze, silver or gold.");
-        Locate(s, e);
+        Locate(s, e);   // a stale entry fails here, before anything is written
         if (m == Medal.Gold) MissionObjectives.Write(s, e);
         WriteMedal(s, e, m);
     }
@@ -77,7 +77,7 @@ public static class Missions
 
     public static void SetObjectives(SaveFile save, MissionEntry mission, IReadOnlyCollection<uint> selected)
     {
-        Locate(save, mission);
+        Locate(save, mission);   // a stale entry fails here, before anything is written
         if (mission.Objectives.Count == 0) throw new InvalidOperationException("This mission has no editable objectives.");
         var medal = GradeObjectives(selected.Count, mission.Objectives.Count);
         MissionObjectives.Write(save, mission, selected);

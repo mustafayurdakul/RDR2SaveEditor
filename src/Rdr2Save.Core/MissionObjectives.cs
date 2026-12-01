@@ -5,8 +5,7 @@ namespace Rdr2Save.Core;
 internal static partial class MissionObjectives
 {
     const uint ChecklistStruct = 0x20F87B1F, NameField = 0xE6E17F14, GoalsField = 0x027D3989;
-    const uint HashBlock = 6;
-    const byte ArrayType = 0x0D;
+    const uint HashBlock = 6;   // the PMAP block type that holds hash arrays
 
     /// <param name="Descriptor">Body offset of the 12-byte array descriptor in the mission's checklist record.</param>
     /// <param name="Block">0-based block holding the completed list, or -1 when the list is empty.</param>
@@ -33,7 +32,7 @@ internal static partial class MissionObjectives
     {
         var result = new Dictionary<uint, Checklist>();
         if (HashBlockIndex(pso) < 0 || pso.FindField(ChecklistStruct, NameField) is not { } name ||
-            pso.FindField(ChecklistStruct, GoalsField) is not { Type: ArrayType } goals) return result;
+            pso.FindField(ChecklistStruct, GoalsField) is not { Type: Pso.TypeArray } goals) return result;
 
         var seen = new HashSet<uint>();
         foreach (int entry in pso.Instances(ChecklistStruct))

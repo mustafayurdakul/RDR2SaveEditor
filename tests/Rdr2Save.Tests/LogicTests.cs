@@ -104,4 +104,27 @@ public class LogicTests
         Assert.Equal(key, KeyFinder.Scan(exe, target));
         Assert.Null(KeyFinder.Scan(RandomNumberGenerator.GetBytes(50_000), target));
     }
+
+    [Fact]
+    public void SaveSlots_FindIn_ListsMainSlotsInTheChosenFolderAndUpToThreeLevelsBelow()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"rdr2-slots-{Guid.NewGuid():N}");
+        try
+        {
+            var profile = Directory.CreateDirectory(Path.Combine(root, "Profiles", "ABCD1234")).FullName;
+            foreach (var name in new[] { "SRDR30000", "SRDR30001", "SRDR30001.bak", "SRDR30002.20261201-120000.bak", "notes.txt" })
+                File.WriteAllText(Path.Combine(profile, name), "");
+            File.WriteAllText(Path.Combine(root, "SRDR30003"), "");
+            var tooDeep = Directory.CreateDirectory(Path.Combine(profile, "a", "b", "c", "d")).FullName;
+            File.WriteAllText(Path.Combine(tooDeep, "SRDR30009"), "");
+
+            Assert.Equal(new[] { "SRDR30000", "SRDR30001", "SRDR30003" }, SaveSlots.FindIn(root).Select(Path.GetFileName).Order());
+            Assert.Equal(new[] { "SRDR30000", "SRDR30001" }, SaveSlots.FindIn(profile).Select(Path.GetFileName).Order());
+            Assert.Empty(SaveSlots.FindIn(Path.Combine(root, "missing")));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
 }

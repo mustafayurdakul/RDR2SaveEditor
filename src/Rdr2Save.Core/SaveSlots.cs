@@ -10,20 +10,23 @@ public static class SaveSlots
 
     static readonly Regex SlotName = new(@"^SRDR3\d{4}$");
 
-    /// <summary>Main slot files only (no game .bak or editor backups), newest first. Unreadable folders are skipped.</summary>
-    public static IReadOnlyList<string> Find()
+    /// <summary>The slots in the game's own save folder, newest first.</summary>
+    public static IReadOnlyList<string> Find() => FindIn(ProfilesRoot);
+
+    /// <summary>
+    /// Main slot files (no .bak copies) in <paramref name="folder"/> or up to three levels below it, so the game
+    /// folder, its Profiles folder or a single profile all work. Newest first. Unreadable folders are skipped.
+    /// </summary>
+    public static IReadOnlyList<string> FindIn(string folder)
     {
-        var found = new List<string>();
+        var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true };
         try
         {
-            if (!Directory.Exists(ProfilesRoot)) return found;
-            foreach (var d in Directory.GetDirectories(ProfilesRoot))
-            {
-                try { found.AddRange(Directory.GetFiles(d, "SRDR3*").Where(f => SlotName.IsMatch(Path.GetFileName(f)))); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
+            return Directory.EnumerateFiles(folder, "SRDR3*", options)
+                .Where(f => SlotName.IsMatch(Path.GetFileName(f)))
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ToList();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return found.OrderByDescending(File.GetLastWriteTimeUtc).ToList();
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 }

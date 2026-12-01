@@ -1,7 +1,7 @@
 namespace Rdr2Save.Core;
 
 // Generated: item names from the decompiled game scripts, display names from the game text table (keyed by
-// joaat(name)). Regenerate with the scratchpad sgprobe itemgen tool instead of editing by hand.
+// joaat(name)). Regenerate it from those two sources rather than editing it by hand.
 public static partial class ItemCatalog
 {
     static readonly (string Name, string Text)[] Entries =

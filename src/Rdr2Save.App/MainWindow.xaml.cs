@@ -5,8 +5,10 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Rdr2Save.Core;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Globalization.NumberFormatting;
 using Windows.Graphics;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 
 namespace Rdr2Save.App;
@@ -15,7 +17,10 @@ public sealed partial class MainWindow : Window
 {
     const string OverviewTag = "overview";
 
+    // Kept in memory only, like everything here: the editor stores nothing on the PC.
     byte[]? key;
+    bool readingKey;
+    string? extraFolder;   // a save folder the user chose for this session
     string? path;
     SaveFile? save;
     List<MissionGroup> groups = new();
@@ -70,13 +75,8 @@ public sealed partial class MainWindow : Window
         Nav.MenuItems.Add(overviewItem);
         Nav.SelectedItem = overviewItem;
 
-        key = KeyStore.TryLoad();
         SetEditable(false);
-        Root.Loaded += (_, _) =>
-        {
-            FillSlots(initialPath);
-            if (key == null) ShowMissingKey();
-        };
+        Root.Loaded += (_, _) => FillSlots(initialPath);
     }
 
     void SizeAndCenter(int width, int height)
@@ -109,7 +109,30 @@ public sealed partial class MainWindow : Window
         var b = new Button { Content = "Find key…" };
         b.Click += async (_, _) => await FindKey();
         ShowStatus(InfoBarSeverity.Warning, "Save key needed",
-            "The editor needs the game's save key once to read saves. Start RDR2 and load into Story Mode, then click Find key.", b);
+            "The editor reads the save key from the installed game, but could not get it on this PC. " +
+            "Start RDR2 and load into Story Mode, then click Find key.", b);
+    }
+
+    /// <summary>Reads the key from the installed game (about a second), then loads the current save. Kept in memory only.</summary>
+    async Task LoadWithGameKey(string file)
+    {
+        if (readingKey) return;
+        readingKey = true;
+        ShowStatus(InfoBarSeverity.Informational, "Reading the save key from the game…", "This usually takes a second, longer the first time after a restart.", progress: true);
+        try
+        {
+            key = await Task.Run(() => SaveKey.TryFind(file));
+        }
+        catch (Exception)
+        {
+            key = null;
+        }
+        finally
+        {
+            readingKey = false;
+        }
+        if (key == null) ShowMissingKey();
+        else if (path != null) LoadSave(path);   // the slot the user is on now, which may have changed meanwhile
     }
 
     void FillSlots(string? select)
@@ -117,8 +140,15 @@ public sealed partial class MainWindow : Window
         string? missing = null;
         if (select != null && !File.Exists(select)) (missing, select) = (select, null);
         var items = new List<SlotItem>();
-        foreach (var f in SaveSlots.Find())
-            items.Add(new SlotItem(f, SafeTitle(f), $"Slot {Path.GetFileName(f)[^2..]} · {File.GetLastWriteTime(f):g}"));
+        var files = SaveSlots.Find()
+            .Concat(extraFolder == null ? [] : SaveSlots.FindIn(extraFolder))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in files)
+        {
+            // Slots from a chosen folder also show where they are, so two "slot 00" files can be told apart.
+            string where = f.StartsWith(SaveSlots.ProfilesRoot, StringComparison.OrdinalIgnoreCase) ? "" : $" · {Path.GetDirectoryName(f)}";
+            items.Add(new SlotItem(f, SafeTitle(f), $"Slot {Path.GetFileName(f)[^2..]} · {File.GetLastWriteTime(f):g}{where}"));
+        }
         if (select != null && !items.Any(s => s.Path.Equals(select, StringComparison.OrdinalIgnoreCase)))
             items.Insert(0, new SlotItem(select, SafeTitle(select), $"{select} · {File.GetLastWriteTime(select):g}"));
 
@@ -127,7 +157,14 @@ public sealed partial class MainWindow : Window
         revertingSlot = false;
         var pick = items.FirstOrDefault(s => select != null && s.Path.Equals(select, StringComparison.OrdinalIgnoreCase)) ?? items.FirstOrDefault();
         if (pick != null) SlotBox.SelectedItem = pick;
-        else ShowStatus(InfoBarSeverity.Informational, "No saves found", $"Nothing in {SaveSlots.ProfilesRoot}. Use \"Open save file…\".");
+        else
+        {
+            var choose = new Button { Content = "Choose folder…" };
+            choose.Click += async (_, _) => await ChooseFolder();
+            ShowStatus(InfoBarSeverity.Informational, "No saves found",
+                $"Nothing in {SaveSlots.ProfilesRoot}. If your game keeps its saves somewhere else, choose that folder, " +
+                "or drag a save file onto this window.", choose);
+        }
         // After the selection, which loads a save and would otherwise close this message right away.
         if (missing != null) ShowStatus(InfoBarSeverity.Error, "File not found", missing);
     }
@@ -176,14 +213,14 @@ public sealed partial class MainWindow : Window
         loading = true;
         try
         {
-            // Keep the focused field enabled while reloading after Ctrl+S.
+            // The fields are not cleared first, so the focused one stays enabled while reloading after Ctrl+S.
             groups = new();
             SaveHeader.Text = SafeTitle(file);
             SavePath.Text = file;
             if (key == null)
             {
                 ClearFields();
-                ShowMissingKey();
+                _ = LoadWithGameKey(file);
                 return;
             }
 
@@ -260,14 +297,53 @@ public sealed partial class MainWindow : Window
         UpdateEncountersHint();
     }
 
-    async Task OpenFile()
+    async void ChooseFolder_Click(object sender, RoutedEventArgs e) => await ChooseFolder();
+
+    /// <summary>
+    /// For games that keep saves outside Documents. The folder dialog is the only thing that leaves a record: Windows
+    /// writes the folder and the program name to ComDlg32\LastVisitedPidlMRU. So the user is told and asked first.
+    /// </summary>
+    async Task ChooseFolder()
     {
-        if (PendingChanges().Count > 0 && !await ConfirmDiscard()) return;
-        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        // Unsaved changes are confirmed by the slot list itself when the new slot gets selected.
+        var answer = await Ask("Choose a save folder",
+            "Windows remembers folders picked in its folder dialog: it writes the folder and this program's name to your registry, " +
+            "in its list of recently used folders. The editor itself stores nothing and forgets the folder when you close it.\n\n" +
+            "To leave no record, drag a save file onto this window instead.",
+            "Choose folder…", null, "Cancel");
+        if (answer != ContentDialogResult.Primary) return;
+
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var file = await picker.PickSingleFileAsync();
-        if (file != null) FillSlots(file.Path);
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder == null) return;
+        var slots = await Task.Run(() => SaveSlots.FindIn(folder.Path));
+        if (slots.Count == 0)
+        {
+            ShowStatus(InfoBarSeverity.Warning, "No saves in this folder", $"No SRDR3xxxx save files in {folder.Path} or the folders inside it.");
+            return;
+        }
+        extraFolder = folder.Path;
+        FillSlots(slots[0]);
+    }
+
+    void Root_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Open save";
+    }
+
+    async void Root_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        IReadOnlyList<IStorageItem> items;
+        var deferral = e.GetDeferral();
+        try { items = await e.DataView.GetStorageItemsAsync(); }
+        finally { deferral.Complete(); }
+        if (items.OfType<StorageFile>().FirstOrDefault() is not { } file) return;
+        FillSlots(file.Path);   // selecting it asks about unsaved changes
     }
 
     async Task FindKey()
@@ -279,23 +355,11 @@ public sealed partial class MainWindow : Window
             return;
         }
         var d = Ask("Find save key",
-            "The editor needs the game's save key once; it is then stored on this PC.\n\n" +
-            "Scan the running game: start RDR2 and load into Story Mode first (fastest, most reliable).\n" +
-            "Scan RDR2.exe: pick the game's executable file.",
-            "Scan running game", "Scan RDR2.exe…", "Cancel");
-        var choice = await d;
-        if (choice == ContentDialogResult.None) return;
-
-        string? exe = null;
-        if (choice == ContentDialogResult.Secondary)
-        {
-            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
-            picker.FileTypeFilter.Add(".exe");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            var file = await picker.PickSingleFileAsync();
-            if (file == null) return;
-            exe = file.Path;
-        }
+            "The editor normally reads the save key from the installed game when it opens a save, and keeps it only while it is open. " +
+            "Nothing is stored on this PC.\n\n" +
+            "If the game was not found, start RDR2, load into Story Mode, and scan the running game.",
+            "Scan running game", null, "Cancel");
+        if (await d != ContentDialogResult.Primary) return;
 
         FindKeyItem.IsEnabled = false;
         ShowStatus(InfoBarSeverity.Informational, "Looking for the key…", "This can take a few minutes.", progress: true);
@@ -304,21 +368,19 @@ public sealed partial class MainWindow : Window
             var found = await Task.Run(() =>
             {
                 var target = KeyFinder.FindZeroBlockCiphertext(File.ReadAllBytes(savePath));
-                var k = exe == null ? KeyFinder.ScanProcess("RDR2", target) : KeyFinder.ScanFile(exe, target);
+                var k = KeyFinder.ScanProcess("RDR2", target);
                 if (k != null) SaveFile.Load(savePath, k);   // throws if it does not decrypt this save
                 return k;
             });
             if (found == null)
             {
-                ShowStatus(InfoBarSeverity.Warning, "Key not found",
-                    exe == null ? "Is RDR2 running and loaded into Story Mode?" : "Try scanning the running game instead.");
+                ShowStatus(InfoBarSeverity.Warning, "Key not found", "Is RDR2 running and loaded into Story Mode?");
                 return;
             }
             key = found;
-            var stored = KeyStore.Store(found);
             path = null;
             LoadSave(savePath);
-            ShowStatus(InfoBarSeverity.Success, "Key found", $"Stored in {stored}. You won't need to do this again.");
+            ShowStatus(InfoBarSeverity.Success, "Key found", "The editor keeps it only until you close it.");
         }
         catch (Exception ex)
         {

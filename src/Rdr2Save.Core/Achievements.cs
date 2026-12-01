@@ -38,7 +38,7 @@ public static class Achievements
     {
         if (Offset(s, GoldRush) is not int o) return;
         int now = BinaryPrimitives.ReadInt32BigEndian(s.Body.AsSpan(o));
-        int golds = Missions.Read(s).Count(m => m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
+        int golds = Missions.Read(s).Count(m => m.HasMedal && m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
         int next = Math.Min(Math.Min(now + 1, GoldRushGoal), golds);
         if (next > now) BinaryPrimitives.WriteInt32BigEndian(s.Body.AsSpan(o), next);
     }

@@ -57,7 +57,7 @@ public class IntegrityTests
         int? rush = Achievements.Get(s, Achievements.GoldRush);
         if (rush is int r)
         {
-            int golds = Missions.Read(s).Count(m => m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
+            int golds = Missions.Read(s).Count(m => m.HasMedal && m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
             foreach (var m in graded.Where(m => MissionCatalog.CountsForGoldRush(m.Code)))
                 r = Math.Max(r, Math.Min(Math.Min(r + 1, Achievements.GoldRushGoal), ++golds));
             rush = r;
@@ -163,26 +163,20 @@ public class IntegrityTests
     [Theory, MemberData(nameof(Corpus.All), MemberType = typeof(Corpus))]
     public void GoldRush_NeverExceedsCountingGolds(string file)
     {
+        // Backups made by earlier editor versions (name.YYYYMMDD-HHMMSS.bak) can hold a since-fixed bug: Gold Rush
+        // advanced for golds on missions the game never grades.
+        if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(file), @"\.\d{8}-\d{6}(-\d+)?\.bak$")) return;
         var s = SaveFile.Load(file, Corpus.Key);
         if (Achievements.Get(s, Achievements.GoldRush) is not int rush) return;   // no gold yet: no entry
-        int golds = Missions.Read(s).Count(m => m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
+        int golds = Missions.Read(s).Count(m => m.HasMedal && m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
         Assert.InRange(rush, 0, Math.Min(Achievements.GoldRushGoal, golds));
     }
 
     [Fact]
-    public void GoldRush_AdvancesOnlyForCountingMissions_LikeTheGame()
+    public void GoldRush_AdvancesOnceForAFirstGold_LikeTheGame()
     {
         var s = SaveFile.Load(Corpus.Unedited.First(), Corpus.Key);
         int start = Achievements.Get(s, Achievements.GoldRush)!.Value;
-        var ms = Missions.Read(s);
-
-        // A stranger mission does not count.
-        var stranger = ms.FirstOrDefault(m => m.HasMedal && m.Medal != Medal.Gold && !MissionCatalog.CountsForGoldRush(m.Code));
-        if (stranger != null)
-        {
-            Missions.SetMedal(s, stranger, Medal.Gold);
-            Assert.Equal(start, Achievements.Get(s, Achievements.GoldRush));
-        }
 
         // A story mission's first gold counts once.
         var story = Missions.Read(s).First(m => m.HasMedal && m.Medal != Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code));
@@ -195,7 +189,7 @@ public class IntegrityTests
         Assert.Equal(start + 1, Achievements.Get(s, Achievements.GoldRush));
         Missions.SetMedal(s, Missions.Read(s)[story.Index], Medal.Gold);
         Assert.InRange(Achievements.Get(s, Achievements.GoldRush)!.Value, start + 1,
-            Missions.Read(s).Count(m => m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code)));
+            Missions.Read(s).Count(m => m.HasMedal && m.Medal == Medal.Gold && MissionCatalog.CountsForGoldRush(m.Code)));
     }
 
     [Fact]

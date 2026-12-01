@@ -4,8 +4,9 @@ using Rdr2Save.Core;
 namespace Rdr2Save.Tests;
 
 /// <summary>
-/// Real saves on this PC: the game's profile folder (slots, the game's .bak copies and editor backups), the
-/// project's test-saves and profile-backups. Tests only read them; anything that writes works on a temp copy.
+/// Real saves on this PC: the game's profile folder (slots, the game's .bak copies and backups made by earlier
+/// editor versions), the project's test-saves and profile-backups. Tests only read them; anything that writes
+/// works on a temp copy.
 /// </summary>
 public static class Corpus
 {
@@ -18,7 +19,9 @@ public static class Corpus
         throw new InvalidOperationException("RDR2SaveEditor.sln not found above the test output folder.");
     }
 
-    public static byte[] Key => KeyStore.Load();
+    // Read from the installed game once per test run, the way the app gets it; nothing is stored.
+    static readonly Lazy<byte[]> key = new(() => SaveKey.Find(Path.Combine(FullDir, "SRDR30015")));
+    public static byte[] Key => key.Value;
 
     static readonly Regex SaveName = new(@"^SRDR3\d{4}(\..*\.bak|\.bak)?$");
 

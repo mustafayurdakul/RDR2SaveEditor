@@ -140,7 +140,8 @@ public sealed class MissionRow : Observable
 
     public bool IsModified => medal != Entry.Medal || !selected.SetEquals(originalSelection);
     public Visibility ModifiedVisibility => IsModified ? Visibility.Visible : Visibility.Collapsed;
-    public Brush MedalBrush => MedalStyle.Brush(medal);
+    // A mission without a medal stays gray even when the game stores it as bronze.
+    public Brush MedalBrush => HasMedal ? MedalStyle.Brush(medal) : MedalStyle.None;
     public string MedalGlyph => HasMedal ? "" : "";
 }
 

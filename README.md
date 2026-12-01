@@ -11,9 +11,11 @@ dotnet build RDR2SaveEditor.sln -c Release
 .\src\Rdr2Save.App\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\RDR2SaveEditor.exe
 ```
 
-1. Select a detected slot or choose **Open save file…** to browse for an `SRDR3xxxx` file.
-2. If prompted, use **Find save key…** and follow the dialog. The editor remembers the key on this PC.
-3. Close the game, make your edits, and click **Save** or press **Ctrl+S**. The editor keeps a timestamped `.bak` beside the original slot.
+1. Select a slot from the list. The editor finds your saves in `Documents\Rockstar Games\Red Dead Redemption 2\Profiles` by itself. If your game keeps them elsewhere, click the folder button next to the list, or drag an `SRDR3xxxx` file onto the window or onto `RDR2SaveEditor.exe`.
+2. The editor reads the save key from the installed game when it opens a save. If the game is not found, start RDR2, load into Story Mode, and use **Find save key…**.
+3. Close the game, make your edits, and click **Save** or press **Ctrl+S**. Saving replaces the slot and makes no backup, so keep your own copy.
+
+The editor is portable. It stores no settings, key, backup, or log on the PC, and it needs the game installed on the same PC. The only exception is the folder button: the Windows folder dialog records the chosen folder and the program name in the registry, so the editor warns you before opening it. The editor forgets that folder when it closes.
 
 Setting a mission to gold also fills its objective checklist. For an existing gold medal with unchecked boxes, open the chapter and choose **Complete missing objectives**, then **Save**. **All to gold** also repairs incomplete gold checklists.
 
@@ -31,4 +33,4 @@ Only missions with gold objectives have a medal to change. Strangers and Freaks 
 
 Run `dotnet run --project src/Rdr2Save.Cli` for the command list. For example, `dotnet run --project src/Rdr2Save.Cli -- info .\SRDR30000` prints a slot summary.
 
-Run `dotnet test tests/Rdr2Save.Tests --filter FullyQualifiedName~LogicTests` for the standalone tests. The full suite also needs the local save key and save fixtures in `test-saves` and `profile-backups`.
+Run `dotnet test tests/Rdr2Save.Tests --filter FullyQualifiedName~LogicTests` for the standalone tests. The full suite also needs the game installed (the tests read the key from it) and save fixtures in `test-saves` and `profile-backups`.

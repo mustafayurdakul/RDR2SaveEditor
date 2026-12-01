@@ -58,8 +58,7 @@ public sealed partial class MainWindow
 
     async void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
-        if (args.InvokedItemContainer == OpenFileItem) await OpenFile();
-        else if (args.InvokedItemContainer == FindKeyItem) await FindKey();
+        if (args.InvokedItemContainer == FindKeyItem) await FindKey();
     }
 
     void OnMissionChanged()

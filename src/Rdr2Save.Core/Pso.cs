@@ -11,9 +11,9 @@ namespace Rdr2Save.Core;
 public sealed class Pso
 {
     public record Block(uint StructHash, int Offset, int Length);
-    /// <param name="Type">0x05 s32, 0x07 float, 0x0C embedded struct (<paramref name="Ref"/> = its hash), ...</param>
+    /// <param name="Type">0x05 s32, 0x07 float, 0x0C embedded struct (<paramref name="Ref"/> = its hash), 0x0D array, ...</param>
     public record Field(uint Hash, byte Type, int Offset, uint Ref);
-    public const byte TypeInt = 0x05, TypeStruct = 0x0C;
+    public const byte TypeInt = 0x05, TypeStruct = 0x0C, TypeArray = 0x0D;
     public record Struct(uint Hash, int Length, IReadOnlyList<Field> Fields);
 
     public IReadOnlyList<Block> Blocks { get; }

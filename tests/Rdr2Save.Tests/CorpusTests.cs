@@ -6,10 +6,11 @@ namespace Rdr2Save.Tests;
 public class CorpusTests
 {
     [Fact]
-    public void Corpus_HasSavesAndKey()
+    public void Corpus_HasSaves_AndTheKeyComesFromTheInstalledGame()
     {
-        Assert.NotNull(KeyStore.TryLoad());
         Assert.True(Corpus.Files.Count >= 10, $"only {Corpus.Files.Count} saves found");
+        Assert.NotNull(SaveKey.FindGameExe());
+        Assert.Equal(32, Corpus.Key.Length);
     }
 
     [Theory, MemberData(nameof(Corpus.All), MemberType = typeof(Corpus))]

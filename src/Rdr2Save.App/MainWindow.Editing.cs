@@ -149,14 +149,13 @@ public sealed partial class MainWindow
                 else Missions.SetMedal(save, row.Entry, row.Medal);
             }
 
-            var bak = save.Save(path, key);
+            save.Save(path, key);
             var saved = path;
             path = null;   // force a reload of the same file
             save = null;   // nothing pending any more, so selecting the slot again won't ask to discard
             FillSlots(saved);
             if (path == null) LoadSave(saved);
-            ShowStatus(InfoBarSeverity.Success, "Saved",
-                $"Changed {string.Join(", ", changes)}. A backup of the previous file was kept as {Path.GetFileName(bak)}.");
+            ShowStatus(InfoBarSeverity.Success, "Saved", $"Changed {string.Join(", ", changes)}.");
             return true;
         }
         catch (Exception ex)

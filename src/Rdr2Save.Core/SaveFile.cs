@@ -43,78 +43,6 @@ public sealed class SaveFile
 
     public const uint ChksSeed = 0x3FAC7125;
 
-    /// <summary>
-    /// Resizes CODE block <paramref name="index"/> (0-based PMAP entry) to <paramref name="newLength"/> bytes, laid
-    /// out the way the game writes saves of different sizes: blocks stay 16-byte aligned with 'p' padding, and
-    /// everything after the block (later blocks, PMAP, the other sections) moves by the same amount. PSO pointers
-    /// name a block and an offset inside it, so they stay valid. Body offsets at or past <c>At</c> move by
-    /// <c>Shift</c>. New bytes are 'p' for the caller to fill; when shrinking, the bytes past the new end are dropped.
-    /// </summary>
-    internal (int At, int Shift) ResizeBlock(int index, int newLength)
-    {
-        var sections = Sections;
-        var code = sections[0];
-        int psin = code.PsoOffset;
-        int psinSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(psin + 4));
-        int map = checked(psin + psinSize);
-        if (code.ChksOffset < 0 || !Body.AsSpan(psin, 4).SequenceEqual("PSIN"u8) ||
-            psinSize < 8 || map > code.ChksOffset - 24 || !Body.AsSpan(map, 4).SequenceEqual("PMAP"u8))
-            throw new InvalidDataException("Unsupported CODE section layout.");
-        int mapSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(map + 4));
-        int count = BinaryPrimitives.ReadUInt16BigEndian(Body.AsSpan(map + 16));
-        if ((uint)index >= (uint)count || mapSize != 24 + count * 16 || mapSize > code.ChksOffset - map)
-            throw new InvalidDataException("Unsupported CODE block map.");
-
-        static Span<byte> Entry(byte[] body, int map, int i) => body.AsSpan(map + 24 + i * 16, 16);
-        int start = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, index)[4..]);
-        int length = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, index)[12..]);
-        int end = start + length;
-        int next = psinSize;   // where the following block, or the end of PSIN, begins
-        for (int i = 0; i < count; i++)
-        {
-            if (i == index) continue;
-            int otherStart = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, i)[4..]);
-            int otherLength = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, i)[12..]);
-            if (otherStart >= end) next = Math.Min(next, otherStart);
-            else if (otherStart + otherLength > start) throw new InvalidDataException("CODE blocks overlap.");
-        }
-        if (start < 8 || length < 0 || end > next || newLength < 0)
-            throw new InvalidDataException("Unsupported CODE block layout.");
-
-        int newEnd = checked(start + newLength);
-        int alignedEnd = (newEnd + 15) & ~15;
-        // Only move what the resize needs: never take away padding the block did not use.
-        int shift = newLength >= length ? Math.Max(0, alignedEnd - next) : Math.Min(0, alignedEnd - next);
-        var body = Body;
-        int at = psin + next;
-        if (shift != 0)
-        {
-            if (next % 16 != 0) throw new InvalidDataException("Unsupported CODE block alignment.");
-            body = new byte[checked(Body.Length + shift)];
-            Body.AsSpan(0, Math.Min(at, at + shift)).CopyTo(body);
-            Body.AsSpan(at).CopyTo(body.AsSpan(at + shift));
-
-            map += shift;
-            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(psin + 4), psinSize + shift);
-            for (int i = 0; i < count; i++)
-            {
-                var entry = Entry(body, map, i);
-                int blockStart = BinaryPrimitives.ReadInt32BigEndian(entry[4..]);
-                if (blockStart >= next) BinaryPrimitives.WriteInt32BigEndian(entry[4..], blockStart + shift);
-            }
-            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12), code.PsoSize + shift);
-            for (int i = 1; i < sections.Count; i++)
-                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x14 + (i - 1) * 16 + 8), sections[i].Offset + shift);
-            int checksum = code.ChksOffset + shift;
-            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(checksum + 8), checksum + Section.ChksSize - psin);
-        }
-        if (newLength < length) body.AsSpan(psin + newEnd, next + shift - newEnd).Fill((byte)'p');
-        else body.AsSpan(psin + end, next + shift - end).Fill((byte)'p');
-        BinaryPrimitives.WriteInt32BigEndian(Entry(body, map, index)[12..], newLength);
-        Body = body;
-        return (at, shift);
-    }
-
     /// <summary>Recomputes every section's CHKS and the header checksum at 0x10C, then encrypts.</summary>
     public byte[] Serialize(byte[] key)
     {
@@ -129,20 +57,12 @@ public sealed class SaveFile
     }
 
     /// <summary>
-    /// Writes atomically, backing up any existing file to name.YYYYMMDD-HHMMSS.bak first.
-    /// Returns the backup path, or null when there was no file to back up.
+    /// Writes atomically: a temporary file beside the save replaces it in one step, so a failed write never leaves
+    /// half a save. No backup is made and nothing else is left behind.
     /// </summary>
-    public string? Save(string path, byte[] key)
+    public void Save(string path, byte[] key)
     {
         var bytes = Serialize(key);
-        string? bak = null;
-        if (File.Exists(path))
-        {
-            var stamp = $"{path}.{DateTime.Now:yyyyMMdd-HHmmss}";
-            bak = $"{stamp}.bak";
-            for (int i = 1; File.Exists(bak); i++) bak = $"{stamp}-{i}.bak";
-            File.Copy(path, bak);
-        }
         var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -154,7 +74,6 @@ public sealed class SaveFile
             try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }
-        return bak;
     }
 
     /// <summary>Reads only the unencrypted header's title; no key needed.</summary>
@@ -284,5 +203,77 @@ public sealed class SaveFile
             }
             return sections;
         }
+    }
+
+    /// <summary>
+    /// Resizes CODE block <paramref name="index"/> (0-based PMAP entry) to <paramref name="newLength"/> bytes, laid
+    /// out the way the game writes saves of different sizes: blocks stay 16-byte aligned with 'p' padding, and
+    /// everything after the block (later blocks, PMAP, the other sections) moves by the same amount. PSO pointers
+    /// name a block and an offset inside it, so they stay valid. Body offsets at or past <c>At</c> move by
+    /// <c>Shift</c>. New bytes are 'p' for the caller to fill; when shrinking, the bytes past the new end are dropped.
+    /// </summary>
+    internal (int At, int Shift) ResizeBlock(int index, int newLength)
+    {
+        var sections = Sections;
+        var code = sections[0];
+        int psin = code.PsoOffset;
+        int psinSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(psin + 4));
+        int map = checked(psin + psinSize);
+        if (code.ChksOffset < 0 || !Body.AsSpan(psin, 4).SequenceEqual("PSIN"u8) ||
+            psinSize < 8 || map > code.ChksOffset - 24 || !Body.AsSpan(map, 4).SequenceEqual("PMAP"u8))
+            throw new InvalidDataException("Unsupported CODE section layout.");
+        int mapSize = BinaryPrimitives.ReadInt32BigEndian(Body.AsSpan(map + 4));
+        int count = BinaryPrimitives.ReadUInt16BigEndian(Body.AsSpan(map + 16));
+        if ((uint)index >= (uint)count || mapSize != 24 + count * 16 || mapSize > code.ChksOffset - map)
+            throw new InvalidDataException("Unsupported CODE block map.");
+
+        static Span<byte> Entry(byte[] body, int map, int i) => body.AsSpan(map + 24 + i * 16, 16);
+        int start = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, index)[4..]);
+        int length = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, index)[12..]);
+        int end = start + length;
+        int next = psinSize;   // where the following block, or the end of PSIN, begins
+        for (int i = 0; i < count; i++)
+        {
+            if (i == index) continue;
+            int otherStart = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, i)[4..]);
+            int otherLength = BinaryPrimitives.ReadInt32BigEndian(Entry(Body, map, i)[12..]);
+            if (otherStart >= end) next = Math.Min(next, otherStart);
+            else if (otherStart + otherLength > start) throw new InvalidDataException("CODE blocks overlap.");
+        }
+        if (start < 8 || length < 0 || end > next || newLength < 0)
+            throw new InvalidDataException("Unsupported CODE block layout.");
+
+        int newEnd = checked(start + newLength);
+        int alignedEnd = (newEnd + 15) & ~15;
+        // Only move what the resize needs: never take away padding the block did not use.
+        int shift = newLength >= length ? Math.Max(0, alignedEnd - next) : Math.Min(0, alignedEnd - next);
+        var body = Body;
+        int at = psin + next;
+        if (shift != 0)
+        {
+            if (next % 16 != 0) throw new InvalidDataException("Unsupported CODE block alignment.");
+            body = new byte[checked(Body.Length + shift)];
+            Body.AsSpan(0, Math.Min(at, at + shift)).CopyTo(body);
+            Body.AsSpan(at).CopyTo(body.AsSpan(at + shift));
+
+            map += shift;
+            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(psin + 4), psinSize + shift);
+            for (int i = 0; i < count; i++)
+            {
+                var entry = Entry(body, map, i);
+                int blockStart = BinaryPrimitives.ReadInt32BigEndian(entry[4..]);
+                if (blockStart >= next) BinaryPrimitives.WriteInt32BigEndian(entry[4..], blockStart + shift);
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12), code.PsoSize + shift);
+            for (int i = 1; i < sections.Count; i++)
+                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x14 + (i - 1) * 16 + 8), sections[i].Offset + shift);
+            int checksum = code.ChksOffset + shift;
+            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(checksum + 8), checksum + Section.ChksSize - psin);
+        }
+        if (newLength < length) body.AsSpan(psin + newEnd, next + shift - newEnd).Fill((byte)'p');
+        else body.AsSpan(psin + end, next + shift - end).Fill((byte)'p');
+        BinaryPrimitives.WriteInt32BigEndian(Entry(body, map, index)[12..], newLength);
+        Body = body;
+        return (at, shift);
     }
 }

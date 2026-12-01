@@ -62,16 +62,17 @@ static int FindKey(string savePath, string source)
     }
     catch (InvalidDataException e)
     {
-        Console.WriteLine($"Candidate key rejected, not saved: {e.Message}");
+        Console.WriteLine($"Candidate key rejected: {e.Message}");
         return 2;
     }
-    Console.WriteLine($"FOUND AES-{key.Length * 8} key -> {KeyStore.Store(key)}");
+    // Nothing is stored: the other commands read the key from the installed game each time.
+    Console.WriteLine($"FOUND AES-{key.Length * 8} key (not stored)");
     return 0;
 }
 
 static int ShowInfo(string savePath)
 {
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var save = Open(savePath).Save;
     Console.WriteLine($"{save.Title}\n{save.Timestamp:u}\ncash ${Money.GetCents(save) / 100m:0.00}");
     Console.WriteLine($"unique random encounters {Stats.Get(save, Stats.UniqueEncounters)?.ToString() ?? "-"} " +
                       $"(list: {Encounters.Read(save)?.Count(e => e.Done).ToString() ?? "-"} of {Encounters.KnownTypes} types done)");
@@ -102,7 +103,7 @@ static int ShowInfo(string savePath)
 
 static int ListMissions(string savePath)
 {
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var save = Open(savePath).Save;
     foreach (var chapter in Missions.Read(save).GroupBy(mission => mission.GroupOrder).OrderBy(chapter => chapter.Key))
     {
         Console.WriteLine(MissionCatalog.GroupName(chapter.Key));
@@ -114,7 +115,7 @@ static int ListMissions(string savePath)
 
 static int ListEncounters(string savePath)
 {
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var save = Open(savePath).Save;
     var encounters = Encounters.Read(save) ?? throw new InvalidDataException("The random encounter list was not found in this save.");
     Console.WriteLine($"{encounters.Count(encounter => encounter.Done)} of {encounters.Count} encounter types done (counter: {Stats.Get(save, Stats.UniqueEncounters)?.ToString() ?? "-"})");
     foreach (var encounter in encounters.OrderByDescending(encounter => encounter.Done).ThenBy(encounter => encounter.Title))
@@ -124,7 +125,7 @@ static int ListEncounters(string savePath)
 
 static int ListItems(string savePath)
 {
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var save = Open(savePath).Save;
     foreach (var slot in Inventory.Stacks(save).GroupBy(item => item.Slot))
     {
         Console.WriteLine(slot.Key == Inventory.Satchel ? "Satchel" : slot.Key == Inventory.TrapperBank ? "Kept by the trapper" : "Given to Pearson");
@@ -142,7 +143,7 @@ static int SetItem(string savePath, string itemName, string countText, string? o
         Console.WriteLine($"Count must be 1..{Inventory.MaxCount}.");
         return 1;
     }
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var (save, key) = Open(savePath);
     var matches = Inventory.Stacks(save).Where(item => item.Name.Equals(itemName, StringComparison.OrdinalIgnoreCase)).ToList();
     if (matches.Count == 0)
     {
@@ -159,14 +160,14 @@ static int SetItem(string savePath, string itemName, string countText, string? o
         Inventory.SetQuantity(save, item, count);
         Console.WriteLine($"{item.Title}: {item.Quantity} -> {count}");
     }
-    Console.WriteLine($"-> {WriteSave(save, savePath, outputPath)}");
+    Console.WriteLine($"-> {WriteSave(save, key, savePath, outputPath)}");
     return 0;
 }
 
 static int CheckRoundTrip(string savePath)
 {
     var raw = File.ReadAllBytes(savePath);
-    var key = KeyStore.Load();
+    var key = SaveKey.Find(savePath);
     bool same = SaveFile.Load(savePath, key).Serialize(key).AsSpan().SequenceEqual(raw);
     Console.WriteLine(same ? "ROUNDTRIP OK (byte-identical)" : "ROUNDTRIP MISMATCH");
     return same ? 0 : 3;
@@ -180,10 +181,10 @@ static int SetMoney(string savePath, string amountText, string? outputPath)
         Console.WriteLine("Amount must be 0..999999999.99 dollars with at most 2 decimals, e.g. 1355.71");
         return 1;
     }
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var (save, key) = Open(savePath);
     long before = Money.GetCents(save);
     Money.SetCents(save, (long)(dollars * 100));
-    Console.WriteLine($"cash ${before / 100m:0.00} -> ${dollars:0.00} -> {WriteSave(save, savePath, outputPath)}");
+    Console.WriteLine($"cash ${before / 100m:0.00} -> ${dollars:0.00} -> {WriteSave(save, key, savePath, outputPath)}");
     return 0;
 }
 
@@ -194,7 +195,7 @@ static int SetMedal(string savePath, string missionCode, string medalText, strin
         Console.WriteLine("Medal must be gold, silver or bronze.");
         return 1;
     }
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var (save, key) = Open(savePath);
     var targets = Missions.Read(save)
         .Where(mission => missionCode.Equals("all", StringComparison.OrdinalIgnoreCase) ? mission.HasMedal : mission.Code.Equals(missionCode, StringComparison.OrdinalIgnoreCase))
         .ToList();
@@ -223,7 +224,7 @@ static int SetMedal(string savePath, string missionCode, string medalText, strin
         Console.WriteLine(targets.Any(mission => mission.HasMedal) ? $"Already {medal}; nothing written." : "Nothing written.");
         return 0;
     }
-    Console.WriteLine($"{changed} mission(s) updated -> {WriteSave(save, savePath, outputPath)}");
+    Console.WriteLine($"{changed} mission(s) updated -> {WriteSave(save, key, savePath, outputPath)}");
     return 0;
 }
 
@@ -236,11 +237,11 @@ static int SetEncounters(string savePath, string countText, string? outputPath)
         Console.WriteLine("Count must be 0..1000, or 'list'.");
         return 1;
     }
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var (save, key) = Open(savePath);
     if (fromList) count = Encounters.Read(save)?.Count(e => e.Done) ?? throw new InvalidDataException("The random encounter list was not found in this save.");
     int before = Stats.Get(save, Stats.UniqueEncounters) ?? throw new InvalidDataException("Encounter counter not in this save.");
     Stats.Set(save, Stats.UniqueEncounters, count);
-    Console.WriteLine($"unique random encounters {before} -> {count} -> {WriteSave(save, savePath, outputPath)}");
+    Console.WriteLine($"unique random encounters {before} -> {count} -> {WriteSave(save, key, savePath, outputPath)}");
     return 0;
 }
 
@@ -251,7 +252,7 @@ static int SetHonor(string savePath, string honorText, string? outputPath)
         Console.WriteLine("Honor must be a whole number, e.g. 240 or -100.");
         return 1;
     }
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var (save, key) = Open(savePath);
     int before = Honor.Get(save) ?? throw new InvalidDataException("Honor was not found in this save.");
     int limit = Honor.Limit(save);
     if (honor < -limit || honor > limit)
@@ -260,14 +261,14 @@ static int SetHonor(string savePath, string honorText, string? outputPath)
         return 1;
     }
     Honor.Set(save, honor);
-    Console.WriteLine($"honor {before} -> {honor} -> {WriteSave(save, savePath, outputPath)}");
+    Console.WriteLine($"honor {before} -> {honor} -> {WriteSave(save, key, savePath, outputPath)}");
     return 0;
 }
 
 static int MakeTestSave(string savePath, string outputDirectory)
 {
     // Change a covered padding byte so the game must validate the new checksum.
-    var save = SaveFile.Load(savePath, KeyStore.Load());
+    var (save, key) = Open(savePath);
     var last = save.Sections[^1];
     int relativeOffset = save.Body.AsSpan(last.PsoOffset, last.PsoSize).IndexOf("pppp"u8);
     int paddingOffset = last.PsoOffset + relativeOffset;
@@ -280,18 +281,24 @@ static int MakeTestSave(string savePath, string outputDirectory)
     save.Title = $"EDITOR TEST - {save.Title}";
     var outPath = Path.Combine(outputDirectory, "EDITOR_TEST", Path.GetFileName(savePath));
     Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
-    File.WriteAllBytes(outPath, save.Serialize(KeyStore.Load()));
+    File.WriteAllBytes(outPath, save.Serialize(key));
     Console.WriteLine($"{outPath}: flipped {last.Name} byte at plain 0x{paddingOffset:X}, title -> '{save.Title}', checksums recomputed");
     return 0;
 }
 
-static string WriteSave(SaveFile save, string savePath, string? outputPath)
+// The key is read from the installed game (about a second), once per command.
+static (SaveFile Save, byte[] Key) Open(string savePath)
 {
-    var key = KeyStore.Load();
+    var key = SaveKey.Find(savePath);
+    return (SaveFile.Load(savePath, key), key);
+}
+
+static string WriteSave(SaveFile save, byte[] key, string savePath, string? outputPath)
+{
     if (outputPath == null)
     {
         save.Save(savePath, key);
-        return savePath + " (backup made)";
+        return savePath;
     }
 
     string fullPath = Path.GetFullPath(outputPath);
